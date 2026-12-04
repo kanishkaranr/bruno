@@ -7,6 +7,8 @@ const DEFAULT_TIMEOUT = 30000;
 const CLIENT_INFO = { name: 'bruno', version: '1.0.0' };
 
 const MAX_STDERR_CHARS = 100000;
+const SESSION_END_TIMEOUT = 2000;
+const METHOD_NOT_FOUND = -32601;
 
 const createHttpTransport = ({ url, headers, fetch }) =>
   new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers }, fetch });
@@ -58,7 +60,8 @@ class McpClient {
     const client = new Client(CLIENT_INFO, {
       versionNegotiation: { mode: 'auto' },
       // Bruno cannot answer a server's request for more input, so the result is returned as received.
-      inputRequired: { autoFulfill: false }
+      inputRequired: { autoFulfill: false },
+      listChanged: this.#listChangedHandlers(itemUid, collectionUid)
     });
     const connection = { client, collectionUid, timeout, pending: new Map(), ready: false, stderr: '' };
     this.#connections.set(itemUid, connection);
@@ -93,25 +96,31 @@ class McpClient {
     };
   }
 
+  /**
+   * Everything the server offers. A list that fails is left empty and described in `errors`.
+   */
   async list(itemUid) {
     const { client, timeout } = this.#get(itemUid);
     const capabilities = client.getServerCapabilities() || {};
-    const fetchList = async (capability, method, key) => {
+    const errors = [];
+    const fetchList = async (capability, method, kind) => {
       if (!capabilities[capability]) return [];
-      return (await client[method](undefined, { timeout, cacheMode: 'bypass' }))[key];
+      try {
+        return (await client[method](undefined, { timeout, cacheMode: 'bypass' }))[kind];
+      } catch (error) {
+        // A server may advertise resources without implementing templates, for example.
+        if (error?.code !== METHOD_NOT_FOUND) errors.push({ kind, ...toMcpError(error) });
+        return [];
+      }
     };
 
-    try {
-      const [tools, resources, resourceTemplates, prompts] = await Promise.all([
-        fetchList('tools', 'listTools', 'tools'),
-        fetchList('resources', 'listResources', 'resources'),
-        fetchList('resources', 'listResourceTemplates', 'resourceTemplates'),
-        fetchList('prompts', 'listPrompts', 'prompts')
-      ]);
-      return { tools, resources, resourceTemplates, prompts };
-    } catch (error) {
-      throw toMcpError(error);
-    }
+    const [tools, resources, resourceTemplates, prompts] = await Promise.all([
+      fetchList('tools', 'listTools', 'tools'),
+      fetchList('resources', 'listResources', 'resources'),
+      fetchList('resources', 'listResourceTemplates', 'resourceTemplates'),
+      fetchList('prompts', 'listPrompts', 'prompts')
+    ]);
+    return { tools, resources, resourceTemplates, prompts, ...(errors.length && { errors }) };
   }
 
   callTool(itemUid, { name, arguments: args }, options) {
@@ -150,7 +159,14 @@ class McpClient {
     this.#forget(itemUid, connection);
 
     // Servers may refuse or ignore session termination; closing must not depend on it.
-    await connection.transport?.terminateSession?.().catch(() => {});
+    let timer;
+    await Promise.race([
+      connection.transport?.terminateSession?.().catch(() => {}),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, SESSION_END_TIMEOUT);
+      })
+    ]);
+    clearTimeout(timer);
     await connection.client.close().catch(() => {});
   }
 
@@ -183,6 +199,14 @@ class McpClient {
     } finally {
       connection.pending.delete(callId);
     }
+  }
+
+  // The SDK only listens for the kinds the server says can change.
+  #listChangedHandlers(itemUid, collectionUid) {
+    return Object.fromEntries(['tools', 'resources', 'prompts'].map((kind) => [
+      kind,
+      { autoRefresh: false, onChanged: () => this.emit('main:mcp:list-changed', itemUid, collectionUid, { kind }) }
+    ]));
   }
 
   #get(itemUid) {

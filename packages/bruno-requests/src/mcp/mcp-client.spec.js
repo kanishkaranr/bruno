@@ -299,6 +299,84 @@ describe('McpClient', () => {
     expect(seen).toHaveLength(2);
   });
 
+  // A legacy server with the given capabilities, answering every other method as usual.
+  const legacyWith = (capabilities, override) => createLegacyFetch((message) => {
+    if (message.method === 'initialize') {
+      return {
+        jsonrpc: '2.0',
+        id: message.id,
+        result: { protocolVersion: '2025-06-18', capabilities, serverInfo: { name: 'legacy-test', version: '1.0.0' } }
+      };
+    }
+    return override?.(message);
+  });
+
+  const failure = (message, code) => ({ jsonrpc: '2.0', id: message.id, error: { code, message: 'broken' } });
+
+  it('lists nothing for a list method the server does not implement', async () => {
+    const fetch = legacyWith({ tools: {}, resources: {} }, (message) => {
+      if (message.method === 'resources/list') return { jsonrpc: '2.0', id: message.id, result: { resources: [] } };
+      return null;
+    });
+    await client.connect(connectArgs(fetch));
+
+    const lists = await client.list('item1');
+
+    expect(lists.resourceTemplates).toEqual([]);
+    expect(lists.errors).toBeUndefined();
+  });
+
+  it('keeps the other lists when one of them fails', async () => {
+    const fetch = legacyWith({ tools: {}, prompts: {} }, (message) =>
+      message.method === 'prompts/list' ? failure(message, -32603) : null
+    );
+    await client.connect(connectArgs(fetch));
+
+    const lists = await client.list('item1');
+
+    expect(lists.tools.map((tool) => tool.name)).toEqual(['echo']);
+    expect(lists.prompts).toEqual([]);
+    expect(lists.errors).toEqual([expect.objectContaining({ kind: 'prompts', code: -32603 })]);
+  });
+
+  it('reports a list-changed notice with its kind', async () => {
+    const server = legacyWith({ tools: { listChanged: true } });
+    const fetch = async (url, init = {}) => {
+      const message = init.body ? JSON.parse(init.body) : null;
+      if (message?.method !== 'tools/call') return server(url, init);
+
+      const events = [
+        { jsonrpc: '2.0', method: 'notifications/tools/list_changed' },
+        { jsonrpc: '2.0', id: message.id, result: { content: [] } }
+      ];
+      return new Response(events.map((event) => `event: message\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' }
+      });
+    };
+    await client.connect(connectArgs(fetch));
+
+    await echo('hi');
+
+    await waitFor(() => eventsOn('main:mcp:list-changed').length > 0);
+    expect(eventsOn('main:mcp:list-changed')).toEqual([{ kind: 'tools' }]);
+  });
+
+  it('does not wait on a server that never answers the end of its session', async () => {
+    const server = createLegacyFetch();
+    const fetch = async (url, init = {}) => {
+      if (init.method === 'DELETE') return new Promise(() => {});
+      const response = await server(url, init);
+      response.headers.set('mcp-session-id', 'session-1');
+      return response;
+    };
+    await client.connect(connectArgs(fetch));
+
+    await client.close('item1');
+
+    expect(client.isConnected('item1')).toBe(false);
+  });
+
   it('returns an input_required result as received', async () => {
     const fetch = createOverriddenFetch('tools/call', { resultType: 'input_required', requestState: 'abc' });
     await client.connect(connectArgs(fetch));
