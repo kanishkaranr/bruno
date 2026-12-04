@@ -587,6 +587,61 @@ const wsSettingsSchema = Yup.object({
       .default(0)
 }).noUnknown(true);
 
+const mcpRequestSchema = Yup.object({
+  transport: Yup.string().oneOf(['http', 'stdio']),
+  url: requestUrlSchema,
+  headers: Yup.array().of(keyValueSchema).required('headers are required'),
+  auth: authSchema,
+  command: Yup.string(),
+  args: Yup.array().of(Yup.string().defined()),
+  cwd: Yup.string(),
+  env: Yup.array().of(keyValueSchema),
+  body: Yup.object({
+    mode: Yup.string().oneOf(['mcp']).required('mode is required'),
+    mcp: Yup.array()
+      .of(
+        Yup.object({
+          uid: uidSchema,
+          title: Yup.string().nullable(),
+          type: Yup.string().oneOf(['tool', 'resource', 'prompt']).required('type is required'),
+          name: Yup.string().nullable(),
+          uri: Yup.string().nullable(),
+          arguments: Yup.string().nullable(),
+          selected: Yup.boolean().nullable()
+        }).noUnknown(true)
+      )
+      .nullable()
+  })
+    .required('body is required'),
+  // Request transforms shared with other request types leave these null.
+  script: Yup.mixed().nullable(),
+  assertions: Yup.mixed().nullable(),
+  tests: Yup.mixed().nullable(),
+  vars: Yup.object({
+    req: Yup.array().of(varsSchema).nullable(),
+    res: Yup.array().of(varsSchema).nullable()
+  })
+    .noUnknown(true)
+    .nullable(),
+  docs: Yup.string().nullable()
+})
+  .noUnknown(true);
+
+const mcpSettingsSchema = Yup.object({
+  timeout: Yup.number().default(30000)
+}).noUnknown(true);
+
+const itemSettingsSchema = Yup.object({
+  encodeUrl: Yup.boolean().nullable(),
+  followRedirects: Yup.boolean().nullable(),
+  maxRedirects: Yup.number().integer().min(0).nullable(),
+  timeout: Yup.mixed().nullable(),
+  forwardAuthorizationHeader: Yup.boolean().nullable(),
+  omitHeaders: Yup.array().of(Yup.string().min(1)).nullable()
+})
+  .noUnknown(true)
+  .nullable();
+
 const folderRootSchema = Yup.object({
   request: Yup.object({
     headers: Yup.array().of(keyValueSchema).nullable(),
@@ -621,7 +676,7 @@ const folderRootSchema = Yup.object({
 
 const itemSchema = Yup.object({
   uid: uidSchema,
-  type: Yup.string().oneOf(['http-request', 'graphql-request', 'folder', 'js', 'app', 'grpc-request', 'ws-request']).required('type is required'),
+  type: Yup.string().oneOf(['http-request', 'graphql-request', 'folder', 'js', 'app', 'grpc-request', 'ws-request', 'mcp-request']).required('type is required'),
   seq: Yup.number().min(1),
   name: Yup.string().min(1, 'name must be at least 1 character').required('name is required'),
   tags: Yup.array().of(Yup.string().min(1, 'tag must not be empty')),
@@ -633,6 +688,9 @@ const itemSchema = Yup.object({
     if (type === 'ws-request') {
       return wsRequestSchema.required('request is required when item-type is ws-request');
     }
+    if (type === 'mcp-request') {
+      return mcpRequestSchema.default(undefined).required('request is required when item-type is mcp-request');
+    }
     if (type === 'http-request' || type === 'graphql-request') {
       return Yup.lazy((requestValue) => {
         if (requestValue == null) {
@@ -643,20 +701,15 @@ const itemSchema = Yup.object({
     }
     return Yup.mixed().nullable().notRequired();
   }),
-    settings: Yup.mixed()
-    .when('type', {
-      is: (type) => type === 'ws-request',
-      then: wsSettingsSchema,
-      otherwise: Yup.object({
-        encodeUrl: Yup.boolean().nullable(),
-        followRedirects: Yup.boolean().nullable(),
-        maxRedirects: Yup.number().integer().min(0).nullable(),
-        timeout: Yup.mixed().nullable(),
-        forwardAuthorizationHeader: Yup.boolean().nullable(),
-        omitHeaders: Yup.array().of(Yup.string().min(1)).nullable()
-      }).noUnknown(true)
-    .nullable()
-    }),
+  settings: Yup.mixed().when('type', (type) => {
+    if (type === 'ws-request') {
+      return wsSettingsSchema;
+    }
+    if (type === 'mcp-request') {
+      return mcpSettingsSchema;
+    }
+    return itemSettingsSchema;
+  }),
   fileContent: Yup.string().when('type', {
     // If the type is 'js', the fileContent field is expected to be a string.
     // This can include an empty string, indicating that the JS file may not have any content.

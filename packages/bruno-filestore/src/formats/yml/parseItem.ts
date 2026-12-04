@@ -9,6 +9,8 @@ import parseHttpRequest from './items/parseHttpRequest';
 import parseGraphQLRequest from './items/parseGraphQLRequest';
 import parseGrpcRequest from './items/parseGrpcRequest';
 import parseWebsocketRequest from './items/parseWebsocketRequest';
+import parseMcpRequest from './items/parseMcpRequest';
+import type { McpRequest } from './items/mcpTypes';
 import parseScript from './items/parseScript';
 import parseApp, { type AppFile } from './items/parseApp';
 
@@ -84,6 +86,9 @@ const parseItem = (ymlString: string): BrunoItem => {
 
       case 'websocket':
         return parseWebsocketRequest(ocItem as WebSocketRequest);
+
+      case 'mcp':
+        return parseMcpRequest(ocItem as unknown as McpRequest);
 
       case 'script':
         return parseScript(ocItem as ScriptFile);
