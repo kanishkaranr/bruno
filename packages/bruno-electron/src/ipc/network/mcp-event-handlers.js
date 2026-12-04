@@ -4,18 +4,19 @@ const { prepareMcpRequest, createMcpInterpolator, getMcpTimeout } = require('./p
 const interpolateMcpArguments = require('./interpolate-mcp-arguments');
 const { findServerVariables, keepAsWritten } = require('./mcp-server-variables');
 const { hashStdioConfig, McpApprovalStore } = require('../../store/mcp-approvals');
+const { McpServerVariableStore } = require('../../store/mcp-server-variables');
 
 let mcpClient;
 let approvals;
 // Hashes the user has been asked about and not yet answered, by collection path.
 const awaitingApproval = new Map();
-// Variables each server has named, by item. Kept after disconnecting: saved calls may hold them.
-const serverVariables = new Map();
+let serverVariables;
+// A refresh names only the item, so the collection it connected from is remembered.
+const collectionPaths = new Map();
 
 const listServer = async (itemUid) => {
   const lists = await mcpClient.list(itemUid);
-  const known = serverVariables.get(itemUid) || new Set();
-  serverVariables.set(itemUid, new Set([...known, ...findServerVariables(lists)]));
+  serverVariables.add(collectionPaths.get(itemUid), findServerVariables(lists));
   return lists;
 };
 
@@ -56,6 +57,7 @@ const connectMcp = (sendEvent) => (event, { item, collection, environment, runti
   }
 
   const session = await mcpClient.connect({ itemUid, collectionUid: collection.uid, config, timeout });
+  collectionPaths.set(itemUid, collection.pathname);
   return { session, lists: await listServer(itemUid) };
 });
 
@@ -71,7 +73,7 @@ const callMcp = (event, { item, collection, environment, runtimeVariables, call,
 
   const interpolate = keepAsWritten(
     createMcpInterpolator(item, collection, environment, runtimeVariables),
-    serverVariables.get(item.uid)
+    serverVariables.get(collection.pathname)
   );
   const options = { callId, timeout: getMcpTimeout(item) };
 
@@ -108,7 +110,8 @@ const registerMcpEventHandlers = (window) => {
   mcpClient = new McpClient(sendEvent);
   approvals = new McpApprovalStore();
   awaitingApproval.clear();
-  serverVariables.clear();
+  serverVariables = new McpServerVariableStore();
+  collectionPaths.clear();
 
   ipcMain.handle('renderer:mcp:connect', connectMcp(sendEvent));
   ipcMain.handle('renderer:mcp:approve', approveMcp);

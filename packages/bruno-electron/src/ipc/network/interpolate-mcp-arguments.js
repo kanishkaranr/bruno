@@ -1,4 +1,6 @@
-const PLACEHOLDER = /\{\{[^{}]*\}\}/y;
+const { PLACEHOLDER_SOURCE } = require('./mcp-server-variables');
+
+const PLACEHOLDER = new RegExp(PLACEHOLDER_SOURCE, 'y');
 const STRING_OR_NUMBER = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 
 const fillPlaceholders = (text, interpolate) => {

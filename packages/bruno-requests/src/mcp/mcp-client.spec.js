@@ -339,6 +339,23 @@ describe('McpClient', () => {
     expect(lists.errors).toEqual([expect.objectContaining({ kind: 'prompts', code: -32603 })]);
   });
 
+  it('follows a list over its pages', async () => {
+    const page = (message, name, nextCursor) => ({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { tools: [{ name, inputSchema: { type: 'object' } }], ...(nextCursor && { nextCursor }) }
+    });
+    const fetch = legacyWith({ tools: {} }, (message) => {
+      if (message.method !== 'tools/list') return null;
+      return message.params?.cursor ? page(message, 'second', undefined) : page(message, 'first', 'more');
+    });
+    await client.connect(connectArgs(fetch));
+
+    const { tools } = await client.list('item1');
+
+    expect(tools.map((tool) => tool.name)).toEqual(['first', 'second']);
+  });
+
   it('reports a list-changed notice with its kind', async () => {
     const server = legacyWith({ tools: { listChanged: true } });
     const fetch = async (url, init = {}) => {

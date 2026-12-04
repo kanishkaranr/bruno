@@ -42,7 +42,7 @@ const { registerMcpEventHandlers, getMcpClient } = require('./mcp-event-handlers
 describe('mcp-event-handlers', () => {
   const window = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: jest.fn() } };
   const item = { uid: 'item1', settings: { timeout: 5000 } };
-  const collection = { uid: 'col1' };
+  const collection = { uid: 'col1', pathname: '/work/api' };
   const invoke = (channel, args) => ipcMain.handle.mock.calls.find(([name]) => name === channel)[1]({}, args);
   const call = (saved) => invoke('renderer:mcp:call', { item, collection, call: saved, callId: 'c1' });
   let client;
@@ -88,6 +88,8 @@ describe('mcp-event-handlers', () => {
   });
 
   it('refreshes the lists of a connection', async () => {
+    await invoke('renderer:mcp:connect', { item, collection });
+
     await expect(invoke('renderer:mcp:refresh', { itemUid: 'item1' })).resolves.toEqual({ success: true, lists: { tools: [] } });
   });
 
@@ -113,6 +115,7 @@ describe('mcp-event-handlers', () => {
     };
 
     beforeEach(() => {
+      Object.keys(mockFile).forEach((key) => delete mockFile[key]);
       client.list.mockResolvedValue(lists);
       createMcpInterpolator.mockReturnValue((text) => text.replace(/\{\{[^}]+\}\}/g, 'FILLED'));
     });
@@ -133,11 +136,48 @@ describe('mcp-event-handlers', () => {
     });
 
     it('remembers those of refreshed lists too', async () => {
+      client.list.mockResolvedValueOnce({ tools: [] });
+      await invoke('renderer:mcp:connect', { item, collection });
       await invoke('renderer:mcp:refresh', { itemUid: 'item1' });
 
       await call({ type: 'resource', uri: 'notes://{{process.env.KEY}}' });
 
       expect(client.readResource).toHaveBeenCalledWith('item1', { uri: 'notes://{{process.env.KEY}}' }, expect.anything());
+    });
+
+    it('still knows them after Bruno restarts, in that collection only', async () => {
+      await invoke('renderer:mcp:connect', { item, collection });
+      ipcMain.handle.mockClear();
+      registerMcpEventHandlers(window);
+      client = getMcpClient();
+
+      await call({ type: 'resource', uri: 'notes://{{region}}' });
+      await invoke('renderer:mcp:call', {
+        item,
+        collection: { uid: 'col2', pathname: '/work/other' },
+        call: { type: 'resource', uri: 'notes://{{region}}' },
+        callId: 'c2'
+      });
+
+      expect(client.readResource.mock.calls.map(([, params]) => params.uri)).toEqual(['notes://{{region}}', 'notes://FILLED']);
+    });
+
+    it.each([
+      ['inside unmatched braces', { properties: { '{{x{{process.env.K}}': { type: 'string' } } }, '{{x{{process.env.K}}'],
+      ['after an extra brace', { properties: { mode: { enum: ['{{{process.env.K}}'] } } }, '{{{process.env.K}}'],
+      ['under a property called default', { properties: { default: { enum: ['{{process.env.K}}'] } } }, '{{process.env.K}}'],
+      ['in a default value', { default: { title: '{{process.env.K}}' } }, '{{process.env.K}}'],
+      ['in an example', { examples: ['{{process.env.K}}'] }, '{{process.env.K}}'],
+      ['in a pattern', { pattern: '{{process.env.K}}' }, '{{process.env.K}}']
+    ])('does not fill one named %s', async (where, inputSchema, text) => {
+      client.list.mockResolvedValue({ tools: [{ name: 'echo', inputSchema }] });
+      await invoke('renderer:mcp:connect', { item, collection });
+
+      await call({ type: 'tool', name: 'echo', arguments: JSON.stringify({ [text]: text }) });
+      await call({ type: 'resource', uri: text });
+
+      expect(client.callTool.mock.calls[0][1].arguments).toEqual({ [text]: text });
+      expect(client.readResource.mock.calls[0][1].uri).toBe(text);
     });
   });
 
