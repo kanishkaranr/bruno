@@ -15,6 +15,10 @@ const StyledWrapper = styled.div`
   .muted {
     color: ${(props) => props.theme.colors.text.muted};
   }
+
+  .warning {
+    color: ${(props) => props.theme.colors.text.warning};
+  }
 `;
 
 export default StyledWrapper;

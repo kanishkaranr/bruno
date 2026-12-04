@@ -85,6 +85,7 @@ test.describe('MCP requests over stdio', () => {
       await expect(mcp.approval()).toContainText('NOTES_TOKEN');
       await expect(mcp.approval()).not.toContainText('abc123');
       await expect(mcp.approval()).toContainText('Approval covers this command, not the contents of the files it runs.');
+      await expect(mcp.approval()).toContainText('Approve only if you trust this collection.');
 
       await mcp.cancelApprovalButton().click();
       await expect(mcp.approval()).toBeHidden();

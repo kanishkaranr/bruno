@@ -54,6 +54,9 @@ const McpApprovalModal = ({ approval: { command, args, cwd, env }, onApprove, on
             </div>
           </dl>
           <p className="muted mt-3">Approval covers this command, not the contents of the files it runs.</p>
+          <p className="warning mt-2" data-testid="mcp-approval-warning">
+            Programs such as npx can also run files and read settings from the working directory. Approve only if you trust this collection.
+          </p>
           <div className="flex justify-end gap-2 mt-4">
             <Button color="secondary" variant="ghost" size="sm" data-testid="mcp-approval-cancel" onClick={onCancel}>
               Cancel

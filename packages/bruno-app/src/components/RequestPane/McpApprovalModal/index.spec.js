@@ -37,6 +37,14 @@ describe('McpApprovalModal', () => {
     expect(screen.getByText('Approval covers this command, not the contents of the files it runs.')).toBeTruthy();
   });
 
+  it('warns that a program can use what is in the working directory', () => {
+    renderModal();
+
+    expect(screen.getByTestId('mcp-approval-warning').textContent).toBe(
+      'Programs such as npx can also run files and read settings from the working directory. Approve only if you trust this collection.'
+    );
+  });
+
   it('says when there are no arguments or environment variables', () => {
     renderModal({ args: [], env: {} });
 
