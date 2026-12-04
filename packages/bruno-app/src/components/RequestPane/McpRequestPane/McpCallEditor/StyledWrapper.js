@@ -6,10 +6,14 @@ const StyledWrapper = styled.div`
   font-size: ${(props) => props.theme.font.size.base};
 
   header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    margin-bottom: 0.5rem;
+    padding-bottom: 0.5rem;
+    background-color: ${(props) => props.theme.bg};
   }
 
   .heading {

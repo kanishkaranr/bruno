@@ -7,8 +7,10 @@ const StyledWrapper = styled.div`
     margin-bottom: 0.75rem;
   }
 
+  // A zero basis, not flex: 1: a percentage basis counts the content here, and the panel grows past
+  // the window instead of scrolling.
   .content {
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     overflow: auto;
   }

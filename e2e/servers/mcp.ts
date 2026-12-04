@@ -9,7 +9,15 @@ const tools = [
     description: 'Echo text',
     inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'What to say' } }, required: ['text'] }
   },
-  { name: 'fail', description: 'Always fails', inputSchema: { type: 'object', properties: {} } }
+  { name: 'fail', description: 'Always fails', inputSchema: { type: 'object', properties: {} } },
+  {
+    name: 'survey',
+    description: 'A form longer than the window',
+    inputSchema: {
+      type: 'object',
+      properties: Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`q${index + 1}`, { type: 'string' }]))
+    }
+  }
 ];
 
 const resources = [{ uri: 'notes://one', name: 'First note' }];

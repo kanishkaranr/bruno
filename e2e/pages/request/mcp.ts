@@ -23,6 +23,7 @@ export const buildMcpLocators = (page: Page) => ({
   callTitleInput: () => page.getByTestId('mcp-call-title'),
   sendButton: () => page.getByTestId('mcp-send'),
   result: () => page.getByTestId('mcp-result'),
+  duration: () => page.getByTestId('mcp-duration'),
   failedBadge: () => page.getByTestId('mcp-failed'),
   tab: (name: 'response' | 'messages' | 'logs') => page.getByTestId(`mcp-tab-${name}`),
   messages: () => page.getByTestId('mcp-message'),

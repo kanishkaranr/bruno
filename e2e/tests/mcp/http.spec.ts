@@ -279,4 +279,42 @@ test.describe('MCP requests over HTTP', () => {
       await closeElectronApp(app);
     }
   });
+
+  test('scrolls a response longer than the window', async ({ page, createTmpDir }) => {
+    const { mcp } = buildCommonLocators(page);
+
+    await createCollection(page, 'mcp-scroll', await createTmpDir('mcp-scroll'));
+    await createRequest(page, 'Notes server', 'mcp-scroll', { requestType: 'mcp' });
+    await openRequest(page, 'mcp-scroll', 'Notes server', { persist: true });
+    await connectMcpServerAt(page, server.url);
+
+    await mcp.tool('echo').click();
+    await mcp.field('text').fill('word '.repeat(6000));
+    await mcp.sendButton().click();
+    await expect(mcp.duration()).toBeInViewport();
+
+    await mcp.result().hover();
+    await page.mouse.wheel(0, 100000);
+
+    await expect(mcp.duration()).not.toBeInViewport();
+    await expect(mcp.tab('response')).toBeInViewport();
+    await closeAllTabs(page);
+  });
+
+  test('keeps Send in reach while filling a long form', async ({ page, createTmpDir }) => {
+    const { mcp } = buildCommonLocators(page);
+
+    await createCollection(page, 'mcp-form', await createTmpDir('mcp-form'));
+    await createRequest(page, 'Notes server', 'mcp-form', { requestType: 'mcp' });
+    await openRequest(page, 'mcp-form', 'Notes server', { persist: true });
+    await connectMcpServerAt(page, server.url);
+
+    await mcp.tool('survey').click();
+    await mcp.field('q30').scrollIntoViewIfNeeded();
+
+    await expect(mcp.field('q30')).toBeInViewport();
+    await expect(mcp.sendButton()).toBeInViewport();
+    await expect(mcp.saveCallButton()).toBeInViewport();
+    await closeAllTabs(page);
+  });
 });
