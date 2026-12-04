@@ -13,7 +13,7 @@ import {
 } from '../../pages';
 
 // A server that writes its process id and the NOTES_TOKEN it received to stderr, which the Logs tab shows.
-const SERVER_SCRIPT = path.resolve(__dirname, '../../../packages/bruno-requests/src/mcp/test-support/stdio-server.js');
+const SERVER_SCRIPT = path.resolve(__dirname, '../../../packages/bruno-requests/src/mcp/test-support/stdio-server.ts');
 
 const SAVE = process.platform === 'darwin' ? 'Meta+s' : 'Control+s';
 
