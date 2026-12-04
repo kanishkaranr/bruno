@@ -208,6 +208,74 @@ describe('migrateCollectionOnDisk', () => {
     expect(fs.readdirSync(backupRootDir)).toEqual([]);
   });
 
+  it('keeps every field of an MCP request', async () => {
+    const mcpBru = `meta {
+  name: orders
+  type: mcp
+  seq: 3
+}
+
+mcp {
+  transport: stdio
+  url: https://mcp.test/mcp
+  auth: bearer
+  command: npx
+  cwd: ./server
+}
+
+mcp:args {
+  arg: -y
+  arg: some-mcp-server
+}
+
+mcp:env {
+  ~DEBUG: 1
+}
+
+headers {
+  X-Tenant: a
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:mcp {
+  title: admin user
+  type: tool
+  name: get_user
+  selected: true
+  arguments: '''
+    { "id": "{{userId}}" }
+  '''
+}
+
+vars:pre-request {
+  userId: 1
+}
+
+settings {
+  timeout: 5000
+}
+
+docs {
+  Orders
+}
+`;
+    fs.writeFileSync(filePath('orders.bru'), mcpBru);
+    const { parseRequest } = require('@usebruno/filestore');
+    const before = parseRequest(mcpBru, { format: 'bru' });
+
+    await runMigration();
+
+    const after = parseRequest(fs.readFileSync(filePath('orders.yml'), 'utf8'), { format: 'yml' });
+    expect(after).toMatchObject({ type: 'mcp-request', seq: 3, settings: { timeout: 5000 } });
+    const { auth, ...request } = before.request;
+    expect(after.request).toMatchObject(request);
+    expect(after.request.auth).toMatchObject({ mode: 'bearer', bearer: { token: '{{token}}' } });
+    expect(after.request.body.mcp[0]).toMatchObject({ name: 'get_user', arguments: '{ "id": "{{userId}}" }' });
+  });
+
   it('emits parsing, writing and finalizing progress with consistent totals', async () => {
     const events = [];
     await runMigration({ emitProgress: (phase, current, total) => events.push({ phase, current, total }) });

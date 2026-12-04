@@ -36,6 +36,10 @@ const ShareCollection = ({ onClose, collectionUid }) => {
         types.add('WebSocket');
         return true;
       }
+      if (item.type === 'mcp-request') {
+        types.add('MCP');
+        return true;
+      }
       if (item.items) {
         return item.items.some(checkItem);
       }

@@ -13,8 +13,8 @@ import Button from 'ui/Button/index';
 import { isRequestTagsIncluded, getEffectiveTags, getOwnTags, getFolderTags } from '@usebruno/common';
 
 const isRequestDisabled = (item, tags) => {
-  // WS and gRPC are not supported by the collection runner
-  if (item.type === 'ws-request' || item.type === 'grpc-request') return true;
+  // WS, gRPC and MCP are not supported by the collection runner
+  if (['ws-request', 'grpc-request', 'mcp-request'].includes(item.type)) return true;
 
   // Check tag filtering
   const includeTags = tags?.include || [];

@@ -12,7 +12,7 @@ import {
 } from '@usebruno/filestore';
 import type { WriteCollectionOptions } from '../types';
 
-const SUPPORTED_WRITE_ITEM_TYPES = ['http-request', 'graphql-request', 'grpc-request', 'ws-request'];
+const SUPPORTED_WRITE_ITEM_TYPES = ['http-request', 'graphql-request', 'grpc-request', 'ws-request', 'mcp-request'];
 
 const HTTP_ITEM_TYPES = ['http-request', 'graphql-request'];
 

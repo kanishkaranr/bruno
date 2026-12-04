@@ -54,6 +54,13 @@ const { singleRequestEntries } = require('../../services/single-request-entries'
 const { transaction } = require('../../services/sqlite');
 const { notifyRequestExchangesChanged } = require('../sqlite');
 
+// Protocols that run on their own IPC channels, so the HTTP runner skips them.
+const NON_HTTP_PROTOCOL_LABELS = {
+  'ws-request': 'WebSocket',
+  'grpc-request': 'gRPC',
+  'mcp-request': 'MCP'
+};
+
 const ERROR_OCCURRED_WHILE_EXECUTING_REQUEST = 'Error occurred while executing the request!';
 
 const saveCookies = (url, headers) => {
@@ -824,10 +831,10 @@ const registerNetworkIpc = (mainWindow) => {
         }
         const _item = cloneDeep(findItemInCollectionByPathname(collection, itemPathname));
         if (_item) {
-          // WS/gRPC items live on separate IPC channels and can't be driven via
-          // the HTTP runRequest. Record a Skipped row so the user sees feedback.
-          if (_item.type === 'ws-request' || _item.type === 'grpc-request') {
-            const protocolLabel = _item.type === 'ws-request' ? 'WebSocket' : 'gRPC';
+          // These can't be driven via the HTTP runRequest. Record a Skipped row so the
+          // user sees feedback.
+          if (NON_HTTP_PROTOCOL_LABELS[_item.type]) {
+            const protocolLabel = NON_HTTP_PROTOCOL_LABELS[_item.type];
             const startedAt = Date.now();
             callerBru?._recordScriptedRequest?.({
               source: 'runRequest',
@@ -1590,10 +1597,10 @@ const registerNetworkIpc = (mainWindow) => {
           }
           const _item = cloneDeep(findItemInCollectionByPathname(collection, itemPathname));
           if (_item) {
-            // WS/gRPC items live on separate IPC channels and can't be driven via
-            // the HTTP runRequest. Record a Skipped row so the user sees feedback.
-            if (_item.type === 'ws-request' || _item.type === 'grpc-request') {
-              const protocolLabel = _item.type === 'ws-request' ? 'WebSocket' : 'gRPC';
+            // These can't be driven via the HTTP runRequest.
+            // Record a Skipped row so the user sees feedback.
+            if (NON_HTTP_PROTOCOL_LABELS[_item.type]) {
+              const protocolLabel = NON_HTTP_PROTOCOL_LABELS[_item.type];
               const startedAt = Date.now();
               callerBru?._recordScriptedRequest?.({
                 source: 'runRequest',

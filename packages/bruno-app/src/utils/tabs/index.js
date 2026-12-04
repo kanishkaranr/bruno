@@ -1,9 +1,10 @@
 import find from 'lodash/find';
 import findLast from 'lodash/findLast';
 import { WORKSPACE_TAB_UID_SUFFIX_BY_TYPE } from 'utils/snapshot';
+import { REQUEST_TYPES } from 'utils/common/constants';
 
 export const isItemARequest = (item) => {
-  return item.hasOwnProperty('request') && ['http-request', 'graphql-request', 'grpc-request', 'ws-request'].includes(item.type);
+  return item.hasOwnProperty('request') && REQUEST_TYPES.includes(item.type);
 };
 
 export const isItemAFolder = (item) => {

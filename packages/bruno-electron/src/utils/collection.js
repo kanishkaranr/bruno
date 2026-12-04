@@ -587,7 +587,8 @@ const parseYmlFileMeta = (data) => {
       http: 'http-request',
       graphql: 'graphql-request',
       grpc: 'grpc-request',
-      ws: 'ws-request'
+      ws: 'ws-request',
+      mcp: 'mcp-request'
     };
     requestType = typeMap[requestType] || 'http-request';
 
@@ -654,6 +655,10 @@ const hydrateRequestWithUuid = (request, pathname) => {
   file.forEach((param) => (param.uid = uuid()));
   const wsMessages = get(request, 'request.body.ws', []);
   wsMessages.forEach((msg) => (msg.uid = uuid()));
+  const mcpCalls = get(request, 'request.body.mcp', []);
+  mcpCalls.forEach((call) => (call.uid = uuid()));
+  const mcpEnv = get(request, 'request.env', []);
+  mcpEnv.forEach((entry) => (entry.uid = uuid()));
   examples.forEach((example, eIndex) => {
     example.uid = getExampleUid(pathname, eIndex);
     example.itemUid = request.uid;

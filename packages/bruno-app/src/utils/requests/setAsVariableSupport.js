@@ -4,7 +4,8 @@ const SET_AS_VARIABLE_SUPPORT_BY_REQUEST_TYPE = Object.freeze({
   'http-request': true,
   'graphql-request': false,
   'grpc-request': false,
-  'ws-request': false
+  'ws-request': false,
+  'mcp-request': false
 });
 
 export const supportsSetAsVariable = (item) =>

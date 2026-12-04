@@ -41,6 +41,8 @@ export const updateUidsInCollection = (_collection) => {
       each(get(item, 'request.body.multipartForm'), (param) => (param.uid = uuid()));
       each(get(item, 'request.body.formUrlEncoded'), (param) => (param.uid = uuid()));
       each(get(item, 'request.body.file'), (param) => (param.uid = uuid()));
+      each(get(item, 'request.env'), (entry) => (entry.uid = uuid()));
+      each(get(item, 'request.body.mcp'), (call) => (call.uid = uuid()));
 
       each(get(item, 'examples'), (example) => {
         example.uid = uuid();
@@ -102,7 +104,7 @@ export const filterItemsInCollection = (collection) => {
 export const transformItemsInCollection = (collection) => {
   const transformItems = (items = []) => {
     each(items, (item) => {
-      if (['http', 'graphql', 'grpc', 'ws'].includes(item.type)) {
+      if (['http', 'graphql', 'grpc', 'ws', 'mcp'].includes(item.type)) {
         item.type = `${item.type}-request`;
         const isGrpcRequest = item.type === 'grpc-request';
         const isWSRequest = item.type === 'ws-request';

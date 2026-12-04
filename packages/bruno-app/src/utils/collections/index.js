@@ -12,7 +12,7 @@ import {
   getInheritedTagSourcesFromTreePath,
   mockDataFunctions
 } from '@usebruno/common';
-import { VARIABLE_ADD_SCOPES, AUTOCOMPLETE_SCOPES } from 'utils/common/constants';
+import { VARIABLE_ADD_SCOPES, AUTOCOMPLETE_SCOPES, REQUEST_TYPES } from 'utils/common/constants';
 import {
   doesRequestMatchSearchText,
   doesFolderHaveItemsMatchSearchText,
@@ -183,6 +183,32 @@ export const getItemsLoadStats = (folder) => {
   return {
     loading: loadingCount,
     total: flattenedItems?.length
+  };
+};
+
+// MCP requests have their own fields; the HTTP ones (method, params, scripts, tests) do not apply.
+const toMcpRequestToSave = (request) => {
+  const toSavedEntry = ({ uid, name, value, description, annotations, enabled }) => ({
+    uid,
+    name,
+    value,
+    description,
+    annotations,
+    enabled
+  });
+
+  return {
+    transport: request.transport,
+    url: request.url,
+    headers: map(request.headers, toSavedEntry),
+    auth: request.auth,
+    command: request.command,
+    args: request.args,
+    cwd: request.cwd,
+    env: map(request.env, toSavedEntry),
+    body: request.body,
+    vars: request.vars,
+    docs: request.docs
   };
 };
 
@@ -616,6 +642,10 @@ export const transformCollectionToSaveToExportAsFile = (collection, options = {}
         di.fileContent = si.raw;
       }
 
+      if (si.type === 'mcp-request') {
+        di.request = toMcpRequestToSave(si.request);
+      }
+
       destItems.push(di);
 
       if (si.items && si.items.length) {
@@ -742,6 +772,19 @@ export const transformRequestToSaveToFilesystem = (item) => {
       } : example.response
     }));
   };
+
+  if (_item.type === 'mcp-request') {
+    return {
+      uid: _item.uid,
+      type: _item.type,
+      name: _item.name,
+      description: _item.description,
+      seq: _item.seq,
+      settings: _item.settings,
+      tags: _item.tags,
+      request: toMcpRequestToSave(_item.request)
+    };
+  }
 
   const appToSave = _item.app && (_item.app.enabled === true || (_item.app.code && _item.app.code.length))
     ? { code: _item.app.code || null, enabled: _item.app.enabled === true }
@@ -928,7 +971,7 @@ export const deleteItemInCollectionByPathname = (pathname, collection) => {
 };
 
 export const isItemARequest = (item) => {
-  return item.hasOwnProperty('request') && ['http-request', 'graphql-request', 'grpc-request', 'ws-request'].includes(item.type) && !item.items;
+  return item.hasOwnProperty('request') && REQUEST_TYPES.includes(item.type) && !item.items;
 };
 
 export const isItemAFolder = (item) => {
@@ -1249,7 +1292,7 @@ export const getDefaultRequestPaneTab = (item) => {
     return 'query';
   }
 
-  if (['ws-request', 'grpc-request'].includes(item.type)) {
+  if (['ws-request', 'grpc-request', 'mcp-request'].includes(item.type)) {
     return 'body';
   }
 };

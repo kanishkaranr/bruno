@@ -12,7 +12,7 @@ const normalizeTabType = (type) => {
 
 const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
 
-const REQUEST_TAB_TYPES = new Set(['http-request', 'graphql-request', 'grpc-request', 'ws-request']);
+const REQUEST_TAB_TYPES = new Set(['http-request', 'graphql-request', 'grpc-request', 'ws-request', 'mcp-request']);
 const SINGLETON_TAB_TYPES = new Set([
   'collection-runner',
   'collection-settings',
@@ -440,7 +440,7 @@ const getDefaultRequestPaneTabForType = (type) => {
     return 'headers';
   }
 
-  if (type === 'grpc-request' || type === 'ws-request') {
+  if (type === 'grpc-request' || type === 'ws-request' || type === 'mcp-request') {
     return 'body';
   }
 
