@@ -61,6 +61,7 @@ import { buildAiAssistLocators } from './request/script';
 import { buildFilePickerLocators } from './request/body';
 import { buildRunnerResultsLocators } from './runner';
 import { buildVarsPanelLocators } from './request/vars';
+import { buildMcpLocators } from './request/mcp';
 
 export const buildCommonLocators = (page: Page) => ({
   titleBar: buildTitleBarLocators(page),
@@ -136,6 +137,7 @@ export const buildCommonLocators = (page: Page) => ({
    */
   table: buildTableLocator(page),
   varsPanel: buildVarsPanelLocators(page),
+  mcp: buildMcpLocators(page),
   assertionsTable: buildAssertionsTableLocator(page)
 });
 

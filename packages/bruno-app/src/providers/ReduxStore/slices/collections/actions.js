@@ -126,6 +126,7 @@ import { selectActiveWorkspace, selectCollectionsWithOpenTabs } from 'src/select
 import { getNeighbourCollectionUid, getWorkspaceTab } from 'utils/tabs';
 import { updateSettingsSelectedTab } from './index';
 import { migrationStarted, migrationCancelRequested, migrationEnded } from 'providers/ReduxStore/slices/collection-migration';
+import { connectMcp, disconnectMcp } from 'providers/ReduxStore/slices/mcp';
 import { flushSnapshotNow } from 'providers/ReduxStore/middlewares/snapshot/middleware';
 import { saveGlobalEnvironment, clearGlobalEnvironmentDraft, _clearScriptGlobalEnvBaseline } from 'providers/ReduxStore/slices/global-environments';
 import { getTabToFocusForCurrentWorkspace } from 'providers/ReduxStore/slices/workspaces/getTabToFocusForCurrentWorkspace';
@@ -684,6 +685,14 @@ const extractPromptVariablesForRequest = async (item, collection) => {
 
 export const sendRequest = (item, collectionUid) => (dispatch, getState) => {
   const state = getState();
+
+  // An MCP server is not an HTTP request: running it connects.
+  if (item?.type === 'mcp-request') {
+    const status = state.mcp[item.uid]?.status;
+    if (status === 'connected' || status === 'connecting') return Promise.resolve();
+    return dispatch(connectMcp(item, collectionUid));
+  }
+
   const { globalEnvironments, activeGlobalEnvironmentUid } = state.globalEnvironments;
   const collection = findCollectionByUid(state.collections.collections, collectionUid);
   const itemUid = item?.uid;
@@ -1872,6 +1881,61 @@ export const newWsRequest = (params) => (dispatch, getState) => {
         })
         .catch(reject);
     }
+  });
+};
+
+export const newMcpRequest = (params) => (dispatch, getState) => {
+  const { requestName, filename, requestUrl = '', collectionUid, itemUid } = params;
+
+  return new Promise((resolve, reject) => {
+    const collection = findCollectionByUid(getState().collections.collections, collectionUid);
+    if (!collection) {
+      return reject(new Error('Collection not found'));
+    }
+
+    const parentItem = itemUid ? findItemInCollection(collection, itemUid) : collection;
+    if (!parentItem) {
+      return reject(new Error('Parent item not found'));
+    }
+
+    const item = {
+      uid: uuid(),
+      name: requestName,
+      filename,
+      type: 'mcp-request',
+      seq: filter(parentItem.items, (i) => isItemAFolder(i) || isItemARequest(i)).length + 1,
+      settings: { timeout: 30000 },
+      request: {
+        transport: 'http',
+        url: requestUrl,
+        headers: [],
+        auth: { mode: 'inherit' },
+        command: '',
+        args: [],
+        cwd: '',
+        env: [],
+        body: { mode: 'mcp', mcp: [] },
+        vars: { req: [], res: [] },
+        docs: ''
+      }
+    };
+
+    const fullName = path.join(parentItem.pathname, resolveRequestFilename(filename, collection.format));
+    window.ipcRenderer
+      .invoke('renderer:new-request', fullName, item)
+      .then((result) => {
+        // The task middleware opens the new request in a tab once its file exists.
+        dispatch(
+          insertTaskIntoQueue({
+            uid: uuid(),
+            type: 'OPEN_REQUEST',
+            collectionUid,
+            itemPathname: result?.pathname || fullName
+          })
+        );
+        resolve();
+      })
+      .catch(reject);
   });
 };
 
@@ -3972,6 +4036,12 @@ export const closeTabs = ({ tabUids, reopenable }) => async (dispatch, getState)
         break;
       }
     }
+  });
+
+  // Closing an MCP request's tab ends its connection.
+  each(tabUids, (tabUid) => {
+    const status = state.mcp?.[tabUid]?.status;
+    if (status === 'connected' || status === 'connecting') dispatch(disconnectMcp(tabUid));
   });
 
   const closedCollection = getActiveCollectionBeforeClose(state, (t) => tabUids.includes(t.uid));

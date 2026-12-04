@@ -33,6 +33,8 @@ import ExampleNotFound from './ExampleNotFound';
 import WsQueryUrl from 'components/RequestPane/WsQueryUrl';
 import WSRequestPane from 'components/RequestPane/WSRequestPane';
 import WSResponsePane from 'components/ResponsePane/WsResponsePane';
+import McpQueryUrl from 'components/RequestPane/McpQueryUrl';
+import McpResponsePane from 'components/ResponsePane/McpResponsePane';
 import { useTabPaneBoundaries } from 'hooks/useTabPaneBoundaries/index';
 import useKeybinding from 'hooks/useKeybinding';
 import { ScopedPersistenceProvider } from 'hooks/usePersistedState/PersistedScopeProvider';
@@ -85,7 +87,7 @@ const RequestTabPanel = () => {
   const isConsoleOpen = useSelector((state) => state.logs.isConsoleOpen);
   const isRightSidebarDocked = useSelector((state) => (state.chat.isOpen && !state.chat.isPoppedOut) || state.app.isVariablesSidebarOpen);
 
-  const isRequestTab = focusedTab && ['request', 'http-request', 'grpc-request', 'ws-request', 'graphql-request'].includes(focusedTab.type);
+  const isRequestTab = focusedTab && ['request', 'http-request', 'grpc-request', 'ws-request', 'graphql-request', 'mcp-request'].includes(focusedTab.type);
   useKeybinding('sendRequest', (e) => {
     e?.preventDefault?.();
     e?.stopPropagation?.();
@@ -517,6 +519,7 @@ const RequestTabPanel = () => {
   }
   const isGrpcRequest = item?.type === 'grpc-request';
   const isWsRequest = item?.type === 'ws-request';
+  const isMcpRequest = item?.type === 'mcp-request';
 
   if (focusedTab.type === 'collection-runner') {
     return (
@@ -641,6 +644,9 @@ const RequestTabPanel = () => {
     if (isWsRequest) {
       return <WsQueryUrl item={item} collection={collection} handleRun={handleRun} />;
     }
+    if (isMcpRequest) {
+      return <McpQueryUrl item={item} collection={collection} />;
+    }
     return <QueryUrl item={item} collection={collection} handleRun={handleRun} />;
   };
 
@@ -673,6 +679,8 @@ const RequestTabPanel = () => {
         return <GrpcResponsePane item={item} collection={collection} response={item.response} />;
       case 'ws-request':
         return <WSResponsePane item={item} collection={collection} response={item.response} />;
+      case 'mcp-request':
+        return <McpResponsePane item={item} />;
       default:
         return <ResponsePane item={item} collection={collection} response={item.response} />;
     }

@@ -1207,6 +1207,17 @@ export const collectionsSlice = createSlice({
         }
       }
     },
+    updateMcpConfig: (state, action) => {
+      const collection = findCollectionByUid(state.collections, action.payload.collectionUid);
+      const item = collection && findItemInCollection(collection, action.payload.itemUid);
+
+      if (item && isItemARequest(item)) {
+        if (!item.draft) {
+          item.draft = cloneDeep(item);
+        }
+        Object.assign(item.draft.request, pick(action.payload.patch, ['transport', 'url', 'command', 'args', 'cwd', 'env']));
+      }
+    },
     requestUrlChanged: (state, action) => {
       const collection = findCollectionByUid(state.collections, action.payload.collectionUid);
 
@@ -2065,6 +2076,10 @@ export const collectionsSlice = createSlice({
             }
             case 'ws': {
               item.draft.request.body.ws = action.payload.content;
+              break;
+            }
+            case 'mcp': {
+              item.draft.request.body.mcp = action.payload.content;
               break;
             }
           }
@@ -4446,6 +4461,7 @@ export const {
   expandItem,
   collapseItem,
   toggleCollectionItem,
+  updateMcpConfig,
   requestUrlChanged,
   updateItemSettings,
   updateAuth,

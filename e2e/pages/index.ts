@@ -49,6 +49,7 @@ export * from './request/pane';
 export * from './request/script';
 export * from './request/send';
 export * from './request/settings';
+export * from './request/mcp';
 export * from './request/websocket';
 
 // response

@@ -104,6 +104,7 @@ const StyledWrapper = styled.div`
       &.method-head { color: ${(props) => props.theme.request.methods.head}; }
       &.method-grpc { color: ${(props) => props.theme.request.grpc}; }
       &.method-ws { color: ${(props) => props.theme.request.ws}; }
+      &.method-mcp { color: ${(props) => props.theme.request.grpc}; }
       &.method-gql { color: ${(props) => props.theme.request.gql}; }
       &.method-app { color: ${(props) => props.theme.brand}; }
     }

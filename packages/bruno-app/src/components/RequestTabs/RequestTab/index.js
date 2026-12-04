@@ -63,7 +63,8 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
       || tab.type === 'http-request'
       || tab.type === 'graphql-request'
       || tab.type === 'grpc-request'
-      || tab.type === 'ws-request';
+      || tab.type === 'ws-request'
+      || tab.type === 'mcp-request';
     const shouldSyncUid = isRequestType || tab.type === 'folder-settings';
 
     if (!shouldSyncUid || !tab.pathname || !item?.uid || tab.uid === item.uid) {
@@ -80,6 +81,8 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
         return 'gRPC';
       case 'ws-request':
         return 'WS';
+      case 'mcp-request':
+        return 'MCP';
       case 'graphql-request':
         return 'GQL';
       default:
@@ -174,7 +177,8 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
   const getMethodColor = (method = '') => {
     const colorMap = {
       ...theme.request.methods,
-      ...theme.request
+      ...theme.request,
+      mcp: theme.request.grpc
     };
     return colorMap[method.toLocaleLowerCase()];
   };
@@ -241,7 +245,7 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
 
   // Close tab shortcut — draft-aware, only active for the focused tab
   useKeybinding('closeTab', () => {
-    if (tab.type === 'request' || tab.type === 'http-request' || tab.type === 'grpc-request' || tab.type === 'ws-request' || tab.type === 'graphql-request') {
+    if (tab.type === 'request' || tab.type === 'http-request' || tab.type === 'grpc-request' || tab.type === 'ws-request' || tab.type === 'graphql-request' || tab.type === 'mcp-request') {
       if (hasChanges) {
         setShowConfirmClose(true);
       } else {

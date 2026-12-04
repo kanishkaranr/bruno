@@ -302,6 +302,7 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
     if (!activeItem) return 'GET';
     if (activeItem.type === 'grpc-request') return 'GRPC';
     if (activeItem.type === 'ws-request') return 'WS';
+    if (activeItem.type === 'mcp-request') return 'MCP';
     if (activeItem.type === 'graphql-request') return 'GQL';
     if (activeItem.type === 'app') return 'APP';
     if (appEnabled) return 'APP';

@@ -40,6 +40,9 @@ const Wrapper = styled.div`
   .method-ws {
     color: ${(props) => props.theme.request.ws};
   }
+  .method-mcp {
+    color: ${(props) => props.theme.request.grpc};
+  }
   .method-graphql {
     color: ${(props) => props.theme.request.gql};
   }

@@ -21,7 +21,7 @@ export type CreateRequestOptions = {
   url?: string;
   method?: string;
   inFolder?: boolean;
-  requestType?: 'http' | 'graphql' | 'ws' | 'grpc';
+  requestType?: 'http' | 'graphql' | 'ws' | 'grpc' | 'mcp';
 };
 
 export type CreateUntitledRequestOptions = {
