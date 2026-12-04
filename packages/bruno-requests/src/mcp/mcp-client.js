@@ -1,12 +1,44 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { tapTransport } from './message-tap';
 import { toMcpError } from './mcp-error';
 
 const DEFAULT_TIMEOUT = 30000;
 const CLIENT_INFO = { name: 'bruno', version: '1.0.0' };
 
-const createTransport = ({ url, headers, fetch }) =>
+const MAX_STDERR_CHARS = 100000;
+
+const createHttpTransport = ({ url, headers, fetch }) =>
   new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers }, fetch });
+
+// Keeps the tail of stderr and the exit code, so a crashed server can be explained.
+const createStdioTransport = ({ command, args, cwd, env }, connection, onStderr) => {
+  const transport = new StdioClientTransport({ command, args, cwd, env, stderr: 'pipe' });
+
+  transport.stderr.on('data', (chunk) => {
+    const text = chunk.toString();
+    connection.stderr = (connection.stderr + text).slice(-MAX_STDERR_CHARS);
+    onStderr(text);
+  });
+
+  // Patched on the instance for the same reason as tapTransport. The SDK discards the exit code,
+  // so it is read from its child process.
+  const start = transport.start.bind(transport);
+  transport.start = async () => {
+    await start();
+    transport._process?.once('exit', (code) => {
+      connection.exitCode = code ?? undefined;
+    });
+  };
+
+  return transport;
+};
+
+const toConnectionError = (error, { exitCode, stderr }) => ({
+  ...toMcpError(error),
+  ...(exitCode !== undefined && { exitCode }),
+  ...(stderr && { stderr })
+});
 
 /**
  * Connections to MCP servers, one per request item.
@@ -28,15 +60,17 @@ class McpClient {
       // Bruno cannot answer a server's request for more input, so the result is returned as received.
       inputRequired: { autoFulfill: false }
     });
-    const connection = { client, collectionUid, timeout, pending: new Map(), ready: false };
+    const connection = { client, collectionUid, timeout, pending: new Map(), ready: false, stderr: '' };
     this.#connections.set(itemUid, connection);
 
     try {
-      connection.transport = createTransport(config);
+      connection.transport = config.transport === 'stdio'
+        ? createStdioTransport(config, connection, (text) => this.emit('main:mcp:log', itemUid, collectionUid, { text }))
+        : createHttpTransport(config);
       tapTransport(connection.transport, (entry) => this.emit('main:mcp:message', itemUid, collectionUid, entry));
       await client.connect(connection.transport, { timeout });
     } catch (error) {
-      const details = toMcpError(error);
+      const details = toConnectionError(error, connection);
       // A newer connect or a close may already own this item.
       if (this.#connections.get(itemUid) === connection) {
         this.#connections.delete(itemUid);
@@ -64,7 +98,7 @@ class McpClient {
     const capabilities = client.getServerCapabilities() || {};
     const fetchList = async (capability, method, key) => {
       if (!capabilities[capability]) return [];
-      return (await client[method](undefined, { timeout }))[key];
+      return (await client[method](undefined, { timeout, cacheMode: 'bypass' }))[key];
     };
 
     try {
@@ -83,6 +117,18 @@ class McpClient {
   callTool(itemUid, { name, arguments: args }, options) {
     return this.#call(itemUid, options, (client, requestOptions) =>
       client.callTool({ name, arguments: args }, requestOptions)
+    );
+  }
+
+  readResource(itemUid, { uri }, options) {
+    return this.#call(itemUid, options, (client, requestOptions) =>
+      client.readResource({ uri }, { ...requestOptions, cacheMode: 'bypass' })
+    );
+  }
+
+  getPrompt(itemUid, { name, arguments: args }, options) {
+    return this.#call(itemUid, options, (client, requestOptions) =>
+      client.getPrompt({ name, arguments: args }, requestOptions)
     );
   }
 
@@ -133,7 +179,7 @@ class McpClient {
       });
       return { result, durationMs: Date.now() - startedAt };
     } catch (error) {
-      throw toMcpError(error);
+      throw toConnectionError(error, connection);
     } finally {
       connection.pending.delete(callId);
     }

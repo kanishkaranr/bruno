@@ -1,8 +1,32 @@
+import path from 'node:path';
 import { McpClient } from './mcp-client';
 import { createModernFetch } from './test-support/modern-server';
 import { createLegacyFetch } from './test-support/legacy-server';
 
 const URL_UNDER_TEST = 'http://mcp.test/mcp';
+const STDIO_SERVER = path.join(__dirname, 'test-support/stdio-server.js');
+
+const waitFor = async (check) => {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('condition not met');
+};
+
+const jsonResponse = (body) =>
+  new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+
+// A modern server whose answer to `method` is replaced with `result`.
+const createOverriddenFetch = (method, result, seen = []) => {
+  const server = createModernFetch();
+  return async (url, init) => {
+    const message = init.body ? JSON.parse(init.body) : null;
+    if (message?.method !== method) return server(url, init);
+    seen.push(message);
+    return jsonResponse({ jsonrpc: '2.0', id: message.id, result });
+  };
+};
 
 describe('McpClient', () => {
   let events;
@@ -173,5 +197,114 @@ describe('McpClient', () => {
     expect(received).toHaveLength(1);
     expect(typeof received[0].message).toBe('string');
     expect(received[0].message.length).toBeLessThanOrEqual(1048576);
+  });
+
+  describe('stdio', () => {
+    const stdioArgs = (flags = [], config = {}) => ({
+      itemUid: 'item1',
+      collectionUid: 'col1',
+      config: { transport: 'stdio', command: process.execPath, args: [STDIO_SERVER, ...flags], cwd: __dirname, env: {}, ...config },
+      timeout: 5000
+    });
+    const stderr = () => eventsOn('main:mcp:log').map((payload) => payload.text).join('');
+
+    it('connects over stdio and calls echo', async () => {
+      const session = await client.connect(stdioArgs());
+      expect(session.era).toBe('legacy');
+      expect((await echo('over stdio')).result.content[0].text).toBe('over stdio');
+    });
+
+    it('emits stderr as log events', async () => {
+      await client.connect(stdioArgs());
+      await waitFor(() => stderr().includes('pid='));
+    });
+
+    it('does not pass the parent environment through', async () => {
+      process.env.BRUNO_PARENT_ONLY = 'leaked';
+      try {
+        await client.connect(stdioArgs(['--print-env', 'BRUNO_PARENT_ONLY']));
+        await waitFor(() => stderr().includes('env=[]'));
+      } finally {
+        delete process.env.BRUNO_PARENT_ONLY;
+      }
+    });
+
+    it('passes configured environment variables', async () => {
+      await client.connect(stdioArgs(['--print-env', 'BRUNO_CONFIGURED'], { env: { BRUNO_CONFIGURED: 'yes' } }));
+      await waitFor(() => stderr().includes('env=[yes]'));
+    });
+
+    it('passes arguments with spaces and empty arguments unchanged', async () => {
+      await client.connect(stdioArgs(['--echo-args', 'a b', '']));
+      await waitFor(() => stderr().includes(`args=${JSON.stringify(['--echo-args', 'a b', ''])}`));
+    });
+
+    it('reports a missing command by name', async () => {
+      await expect(client.connect(stdioArgs([], { command: 'bruno-no-such-command' }))).rejects.toMatchObject({
+        message: expect.stringContaining('bruno-no-such-command')
+      });
+      expect(statuses()).toEqual(['connecting', 'error']);
+    });
+
+    it('fails the pending call with the exit code when the process exits', async () => {
+      await client.connect(stdioArgs(['--exit-on-call']));
+
+      await expect(echo('boom')).rejects.toMatchObject({ exitCode: 3, stderr: expect.stringContaining('pid=') });
+
+      expect(statuses()).toEqual(['connecting', 'connected', 'disconnected']);
+      expect(client.isConnected('item1')).toBe(false);
+    });
+
+    it('survives a non-JSON line on stdout', async () => {
+      await client.connect(stdioArgs(['--noise']));
+      expect((await echo('still here')).result.content[0].text).toBe('still here');
+    });
+
+    it('closeAll() leaves no child process', async () => {
+      await client.connect(stdioArgs());
+      await waitFor(() => stderr().includes('pid='));
+      const pid = Number(stderr().match(/pid=(\d+)/)[1]);
+
+      await client.closeAll();
+
+      expect(() => process.kill(pid, 0)).toThrow();
+    });
+  });
+
+  it('reads a resource and gets a prompt', async () => {
+    await client.connect(connectArgs(createModernFetch()));
+    const lists = await client.list('item1');
+    expect(lists.resources.map((resource) => resource.uri)).toEqual(['notes://one']);
+    expect(lists.prompts.map((prompt) => prompt.name)).toEqual(['greet']);
+
+    const resource = await client.readResource('item1', { uri: 'notes://one' }, { callId: 'r1' });
+    expect(resource.result.contents[0].text).toBe('first note');
+
+    const prompt = await client.getPrompt('item1', { name: 'greet', arguments: { name: 'Ada' } }, { callId: 'p1' });
+    expect(prompt.result.messages[0].content.text).toBe('Greet Ada');
+  });
+
+  it('asks the server every time instead of serving cached results', async () => {
+    const seen = [];
+    const fetch = createOverriddenFetch(
+      'resources/read',
+      { resultType: 'complete', contents: [{ uri: 'notes://one', text: 'x' }], ttlMs: 60000, cacheScope: 'private' },
+      seen
+    );
+    await client.connect(connectArgs(fetch));
+
+    await client.readResource('item1', { uri: 'notes://one' }, { callId: 'r1' });
+    await client.readResource('item1', { uri: 'notes://one' }, { callId: 'r2' });
+
+    expect(seen).toHaveLength(2);
+  });
+
+  it('returns an input_required result as received', async () => {
+    const fetch = createOverriddenFetch('tools/call', { resultType: 'input_required', requestState: 'abc' });
+    await client.connect(connectArgs(fetch));
+
+    const { result } = await echo('hi');
+
+    expect(result).toMatchObject({ resultType: 'input_required', requestState: 'abc' });
   });
 });

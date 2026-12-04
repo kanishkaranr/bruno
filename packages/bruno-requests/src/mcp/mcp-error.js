@@ -3,7 +3,9 @@
  * @returns {{ message: string, code?: string|number, status?: number, data?: unknown, exitCode?: number, stderr?: string }}
  */
 export const toMcpError = (error) => {
-  if (!(error instanceof Error) && typeof error?.message === 'string') return error;
+  // Not `instanceof Error`: errors raised by child processes can come from another JavaScript realm.
+  const isError = Object.prototype.toString.call(error) === '[object Error]';
+  if (!isError && typeof error?.message === 'string') return error;
 
   const details = {
     message: error?.message || String(error),
