@@ -27,6 +27,7 @@ const { postmanToBruno } = brunoConverters;
 const { cookiesStore } = require('../store/cookies');
 const { parseLargeRequestWithRedaction } = require('../utils/parse');
 const { getWsClient } = require('../ipc/network/ws-event-handlers');
+const { getMcpClient } = require('../ipc/network/mcp-event-handlers');
 const { hasSubDirectories } = require('../utils/filesystem');
 const { readCollectionForApiSpec } = require('../utils/collection-reader');
 const { exportCollectionYaml } = require('./collection-export');
@@ -372,6 +373,7 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
       if (watcher && mainWindow) {
         watcher.removeWatcher(collectionPath, mainWindow, collectionUid);
         getWsClient()?.closeForCollection(collectionUid);
+        getMcpClient()?.closeForCollection(collectionUid);
       }
       await require('./mount').unmount(collectionUid).catch(() => {});
 

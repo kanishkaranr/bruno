@@ -624,6 +624,14 @@ app.on('before-quit', (event) => {
 
     try { await require('./ipc/mount').shutdown({ force: true }); } catch { }
 
+    // Lets MCP servers end their sessions before the process goes.
+    try {
+      await Promise.race([
+        require('./ipc/network/mcp-event-handlers').getMcpClient()?.closeAll(),
+        new Promise((resolve) => setTimeout(resolve, 2000))
+      ]);
+    } catch {}
+
     try { await runnerExchanges.clearAll(); } catch {}
 
     try { await sqliteService.reclaimDiskSpace(); } catch {}

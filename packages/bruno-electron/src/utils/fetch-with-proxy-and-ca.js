@@ -77,7 +77,8 @@ const requestWithAgent = (url, init, agent) => new Promise((resolve, reject) => 
   request.on('response', (incoming) => {
     const { statusCode, statusMessage, headers } = incoming;
 
-    if (REDIRECT_STATUSES.has(statusCode) && headers.location) {
+    // A caller that asked for `redirect: 'manual'` gets the redirect itself and decides what to do.
+    if (init.redirect !== 'manual' && REDIRECT_STATUSES.has(statusCode) && headers.location) {
       incoming.on('close', finish);
       incoming.resume();
       reject(redirectError(url, headers.location));
@@ -117,4 +118,4 @@ const fetchWithProxyAndCa = async (input, init = {}) => {
   return requestWithAgent(url, init, isHttps ? httpsAgent : httpAgent);
 };
 
-module.exports = { fetchWithProxyAndCa };
+module.exports = { fetchWithProxyAndCa, requestWithAgent };

@@ -14,14 +14,8 @@ const {
   getFormattedCollectionOauth2Credentials
 } = require('../../utils/collection');
 const { getProcessEnvVars } = require('../../store/process-env');
-const {
-  getOAuth2TokenUsingPasswordCredentials,
-  getOAuth2TokenUsingClientCredentials,
-  getOAuth2TokenUsingAuthorizationCode
-} = require('../../utils/oauth2');
-const { interpolateString } = require('./interpolate-string');
 const path = require('node:path');
-const { setAuthHeaders } = require('./prepare-request');
+const { applyConnectionAuth } = require('./apply-connection-auth');
 
 const prepareWsRequest = async (item, collection, environment, runtimeVariables, certsAndProxyConfig = {}) => {
   const request = item.draft ? item.draft.request : item.request;
@@ -71,9 +65,8 @@ const prepareWsRequest = async (item, collection, environment, runtimeVariables,
 
   const envVars = getEnvVars(environment);
   const processEnvVars = getProcessEnvVars(collection.uid);
-  const { promptVariables = {} } = collection;
 
-  let wsRequest = {
+  const wsRequest = {
     uid: item.uid,
     mode: request.body.mode,
     url: request.url,
@@ -92,191 +85,7 @@ const prepareWsRequest = async (item, collection, environment, runtimeVariables,
     oauth2CredentialVariables: request.oauth2CredentialVariables
   };
 
-  wsRequest = setAuthHeaders(wsRequest, request, collection);
-
-  if (wsRequest.oauth2) {
-    const requestCopy = cloneDeep(wsRequest);
-    const { oauth2: { grantType, tokenPlacement, tokenHeaderPrefix, tokenQueryKey, accessTokenUrl, refreshTokenUrl } = {}, collectionVariables, folderVariables, requestVariables } = requestCopy || {};
-
-    // Get cert/proxy configs for token and refresh URLs
-    let certsAndProxyConfigForTokenUrl = certsAndProxyConfig;
-    let certsAndProxyConfigForRefreshUrl = certsAndProxyConfig;
-
-    if (accessTokenUrl && grantType !== 'implicit') {
-      const interpolatedTokenUrl = interpolateString(accessTokenUrl, {
-        globalEnvironmentVariables: request.globalEnvironmentVariables,
-        collectionVariables,
-        envVars,
-        folderVariables,
-        requestVariables,
-        runtimeVariables,
-        processEnvVars,
-        promptVariables
-      });
-      const tokenRequestForConfig = { ...requestCopy, url: interpolatedTokenUrl };
-      certsAndProxyConfigForTokenUrl = await getCertsAndProxyConfig({
-        collectionUid: collection.uid,
-        collection,
-        request: tokenRequestForConfig,
-        envVars,
-        runtimeVariables,
-        processEnvVars,
-        collectionPath: collection.pathname,
-        globalEnvironmentVariables: request.globalEnvironmentVariables
-      });
-    }
-
-    const tokenUrlForRefresh = refreshTokenUrl || accessTokenUrl;
-    if (tokenUrlForRefresh && grantType !== 'implicit') {
-      const interpolatedRefreshUrl = interpolateString(tokenUrlForRefresh, {
-        globalEnvironmentVariables: request.globalEnvironmentVariables,
-        collectionVariables,
-        envVars,
-        folderVariables,
-        requestVariables,
-        runtimeVariables,
-        processEnvVars,
-        promptVariables
-      });
-      const refreshRequestForConfig = { ...requestCopy, url: interpolatedRefreshUrl };
-      certsAndProxyConfigForRefreshUrl = await getCertsAndProxyConfig({
-        collectionUid: collection.uid,
-        collection,
-        request: refreshRequestForConfig,
-        envVars,
-        runtimeVariables,
-        processEnvVars,
-        collectionPath: collection.pathname,
-        globalEnvironmentVariables: request.globalEnvironmentVariables
-      });
-    }
-
-    let credentials, credentialsId, oauth2Url, debugInfo;
-
-    switch (grantType) {
-      case 'authorization_code':
-        interpolateVars(requestCopy, envVars, runtimeVariables, processEnvVars);
-        ({
-          credentials,
-          url: oauth2Url,
-          credentialsId,
-          debugInfo
-        } = await getOAuth2TokenUsingAuthorizationCode({
-          request: requestCopy,
-          collectionUid: collection.uid,
-          certsAndProxyConfigForTokenUrl,
-          certsAndProxyConfigForRefreshUrl
-        }));
-        wsRequest.oauth2Credentials = {
-          credentials,
-          url: oauth2Url,
-          collectionUid: collection.uid,
-          credentialsId,
-          debugInfo,
-          folderUid: request.oauth2Credentials?.folderUid
-        };
-        if (tokenPlacement == 'header') {
-          wsRequest.headers['Authorization'] = `${tokenHeaderPrefix} ${credentials?.access_token}`;
-        } else {
-          try {
-            const url = new URL(request.url);
-            url?.searchParams?.set(tokenQueryKey, credentials?.access_token);
-            request.url = url?.toString();
-          } catch (error) {}
-        }
-        break;
-      case 'client_credentials':
-        interpolateVars(requestCopy, envVars, runtimeVariables, processEnvVars);
-        ({
-          credentials,
-          url: oauth2Url,
-          credentialsId,
-          debugInfo
-        } = await getOAuth2TokenUsingClientCredentials({
-          request: requestCopy,
-          collectionUid: collection.uid,
-          certsAndProxyConfigForTokenUrl,
-          certsAndProxyConfigForRefreshUrl
-        }));
-        wsRequest.oauth2Credentials = {
-          credentials,
-          url: oauth2Url,
-          collectionUid: collection.uid,
-          credentialsId,
-          debugInfo,
-          folderUid: request.oauth2Credentials?.folderUid
-        };
-        if (tokenPlacement == 'header') {
-          wsRequest.headers['Authorization'] = `${tokenHeaderPrefix} ${credentials?.access_token}`;
-        } else {
-          try {
-            const url = new URL(request.url);
-            url?.searchParams?.set(tokenQueryKey, credentials?.access_token);
-            request.url = url?.toString();
-          } catch (error) {}
-        }
-        break;
-      case 'password':
-        interpolateVars(requestCopy, envVars, runtimeVariables, processEnvVars);
-        ({
-          credentials,
-          url: oauth2Url,
-          credentialsId,
-          debugInfo
-        } = await getOAuth2TokenUsingPasswordCredentials({
-          request: requestCopy,
-          collectionUid: collection.uid,
-          certsAndProxyConfigForTokenUrl,
-          certsAndProxyConfigForRefreshUrl
-        }));
-        wsRequest.oauth2Credentials = {
-          credentials,
-          url: oauth2Url,
-          collectionUid: collection.uid,
-          credentialsId,
-          debugInfo,
-          folderUid: request.oauth2Credentials?.folderUid
-        };
-        if (tokenPlacement == 'header') {
-          wsRequest.headers['Authorization'] = `${tokenHeaderPrefix} ${credentials?.access_token}`;
-        } else {
-          try {
-            const url = new URL(request.url);
-            url?.searchParams?.set(tokenQueryKey, credentials?.access_token);
-            request.url = url?.toString();
-          } catch (error) {}
-        }
-        break;
-    }
-  }
-
-  // Add API key to the URL if placement is queryparams
-  if (wsRequest.apiKeyAuthValueForQueryParams && wsRequest.apiKeyAuthValueForQueryParams.placement === 'queryparams') {
-    try {
-      const urlObj = new URL(wsRequest.url);
-
-      const globalEnvironmentVariables = request.globalEnvironmentVariables;
-      const promptVariables = collection?.promptVariables || {};
-
-      const interpolationOptions = {
-        globalEnvironmentVariables,
-        envVars,
-        runtimeVariables,
-        promptVariables,
-        processEnvVars
-      };
-
-      const key = interpolateString(wsRequest.apiKeyAuthValueForQueryParams.key, interpolationOptions);
-      const value = interpolateString(wsRequest.apiKeyAuthValueForQueryParams.value, interpolationOptions);
-
-      urlObj.searchParams.set(key, value);
-      wsRequest.url = urlObj.toString();
-    } catch (error) {
-      console.error('Error adding API key to WebSocket URL:', error);
-    }
-  }
-
-  delete wsRequest.apiKeyAuthValueForQueryParams;
+  await applyConnectionAuth(wsRequest, request, collection, certsAndProxyConfig);
 
   interpolateVars(wsRequest, envVars, runtimeVariables, processEnvVars);
 

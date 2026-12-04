@@ -24,6 +24,11 @@ jest.mock('../../ipc/network/ws-event-handlers', () => ({
   getWsClient: () => ({ closeForCollection: mockCloseForCollection })
 }));
 
+const mockCloseMcpForCollection = jest.fn(async () => {});
+jest.mock('../../ipc/network/mcp-event-handlers', () => ({
+  getMcpClient: () => ({ closeForCollection: mockCloseMcpForCollection })
+}));
+
 const mockRemoveWatcher = jest.fn();
 jest.mock('../../app/collection-watcher', () => ({
   addWatcher: jest.fn(),
@@ -67,6 +72,16 @@ describe('MountManager.unmount', () => {
 
     expect(mockCloseForCollection).toHaveBeenCalledWith('col-1');
     expect(mockRemoveWatcher).not.toHaveBeenCalled();
+  });
+
+  it('closes MCP connections even if closing websockets throws', async () => {
+    mockCloseForCollection.mockImplementation(() => {
+      throw new Error('ws down');
+    });
+
+    await new MountManager().unmount('col-1');
+
+    expect(mockCloseMcpForCollection).toHaveBeenCalledWith('col-1');
   });
 
   it('removes the watcher when unmounting a mounted collection', async () => {

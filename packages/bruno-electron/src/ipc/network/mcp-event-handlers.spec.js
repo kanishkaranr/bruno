@@ -1,0 +1,141 @@
+jest.mock('electron', () => ({
+  ipcMain: { handle: jest.fn() },
+  app: { on: jest.fn(), getPath: () => require('node:os').tmpdir(), getVersion: () => '1.0.0' }
+}));
+jest.mock('./prepare-mcp-request', () => ({
+  prepareMcpRequest: jest.fn(),
+  createMcpInterpolator: jest.fn(),
+  getMcpTimeout: () => 5000
+}));
+jest.mock('@usebruno/requests', () => ({
+  toMcpError: (error) => ({ message: error.message }),
+  McpClient: class {
+    constructor(emit) {
+      this.emit = emit;
+      this.connect = jest.fn(async () => ({ era: 'modern' }));
+      this.list = jest.fn(async () => ({ tools: [] }));
+      this.callTool = jest.fn(async () => ({ result: 'tool', durationMs: 1 }));
+      this.readResource = jest.fn(async () => ({ result: 'resource', durationMs: 1 }));
+      this.getPrompt = jest.fn(async () => ({ result: 'prompt', durationMs: 1 }));
+      this.isConnected = jest.fn(() => true);
+      this.getActiveItemUids = jest.fn(() => ['item1']);
+      this.cancel = jest.fn();
+      this.close = jest.fn(async () => {});
+      this.closeAll = jest.fn(async () => {});
+    }
+  }
+}));
+
+const { ipcMain, app } = require('electron');
+const { prepareMcpRequest, createMcpInterpolator } = require('./prepare-mcp-request');
+const { registerMcpEventHandlers, getMcpClient } = require('./mcp-event-handlers');
+
+describe('mcp-event-handlers', () => {
+  const window = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: jest.fn() } };
+  const item = { uid: 'item1', settings: { timeout: 5000 } };
+  const collection = { uid: 'col1' };
+  const invoke = (channel, args) => ipcMain.handle.mock.calls.find(([name]) => name === channel)[1]({}, args);
+  const call = (saved) => invoke('renderer:mcp:call', { item, collection, call: saved, callId: 'c1' });
+  let client;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    registerMcpEventHandlers(window);
+    client = getMcpClient();
+    prepareMcpRequest.mockResolvedValue({ itemUid: 'item1', config: { url: 'u' }, timeout: 5000 });
+    createMcpInterpolator.mockReturnValue((text) => text.replace('{{id}}', '7'));
+  });
+
+  it('connects and returns the session with its lists', async () => {
+    const result = await invoke('renderer:mcp:connect', { item, collection });
+
+    expect(client.connect).toHaveBeenCalledWith({ itemUid: 'item1', collectionUid: 'col1', config: { url: 'u' }, timeout: 5000 });
+    expect(result).toEqual({ success: true, session: { era: 'modern' }, lists: { tools: [] } });
+  });
+
+  it('shares a fetched OAuth 2.0 token with the app', async () => {
+    prepareMcpRequest.mockResolvedValue({
+      itemUid: 'item1',
+      config: {},
+      timeout: 1,
+      oauth2Credentials: { credentials: { access_token: 't' }, url: 'https://auth.test', credentialsId: 'cred' }
+    });
+
+    await invoke('renderer:mcp:connect', { item, collection });
+
+    expect(window.webContents.send).toHaveBeenCalledWith('main:credentials-update', expect.objectContaining({
+      credentialsId: 'cred',
+      collectionUid: 'col1',
+      itemUid: 'item1'
+    }));
+  });
+
+  it('returns a preparation error instead of throwing', async () => {
+    prepareMcpRequest.mockRejectedValue(new Error('digest auth is not supported for MCP'));
+
+    await expect(invoke('renderer:mcp:connect', { item, collection }))
+      .resolves.toEqual({ success: false, error: { message: 'digest auth is not supported for MCP' } });
+    expect(client.connect).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the lists of a connection', async () => {
+    await expect(invoke('renderer:mcp:refresh', { itemUid: 'item1' })).resolves.toEqual({ success: true, lists: { tools: [] } });
+  });
+
+  it('calls a tool with its variables filled and the item timeout', async () => {
+    const result = await call({ type: 'tool', name: 'echo', arguments: '{"id": {{id}}}' });
+
+    expect(client.callTool).toHaveBeenCalledWith('item1', { name: 'echo', arguments: { id: 7 } }, { callId: 'c1', timeout: 5000 });
+    expect(result).toEqual({ success: true, result: 'tool', durationMs: 1 });
+  });
+
+  it('reads a resource at its filled address', async () => {
+    await call({ type: 'resource', uri: 'notes://{{id}}' });
+
+    expect(client.readResource).toHaveBeenCalledWith('item1', { uri: 'notes://7' }, expect.anything());
+  });
+
+  it('sends prompt arguments as strings', async () => {
+    await call({ type: 'prompt', name: 'greet', arguments: '{"name": "Ada", "times": 2}' });
+
+    expect(client.getPrompt).toHaveBeenCalledWith('item1', { name: 'greet', arguments: { name: 'Ada', times: '2' } }, expect.anything());
+  });
+
+  it('reports bad arguments without sending anything', async () => {
+    const result = await call({ type: 'tool', name: 'echo', arguments: '{' });
+
+    expect(result).toEqual({ success: false, error: { message: expect.stringMatching(/not valid JSON/) } });
+    expect(client.callTool).not.toHaveBeenCalled();
+  });
+
+  it('does not connect on its own for a call', async () => {
+    client.isConnected.mockReturnValue(false);
+
+    await expect(call({ type: 'tool', name: 'echo' })).resolves.toEqual({ success: false, error: { message: 'Not connected' } });
+    expect(client.connect).not.toHaveBeenCalled();
+    expect(client.callTool).not.toHaveBeenCalled();
+  });
+
+  it('cancels, closes and lists connections', async () => {
+    await invoke('renderer:mcp:cancel', { itemUid: 'item1', callId: 'c1' });
+    await invoke('renderer:mcp:close', { itemUid: 'item1' });
+
+    expect(client.cancel).toHaveBeenCalledWith('item1', 'c1');
+    expect(client.close).toHaveBeenCalledWith('item1');
+    await expect(invoke('renderer:mcp:active')).resolves.toEqual({ success: true, itemUids: ['item1'] });
+  });
+
+  it('sends client events to the window', () => {
+    client.emit('main:mcp:status', 'item1', 'col1', { status: 'connected' });
+
+    expect(window.webContents.send).toHaveBeenCalledWith('main:mcp:status', 'item1', 'col1', { status: 'connected' });
+  });
+
+  it('closes every connection when the windows close', () => {
+    const handler = app.on.mock.calls.find(([event]) => event === 'window-all-closed')[1];
+
+    handler();
+
+    expect(client.closeAll).toHaveBeenCalled();
+  });
+});

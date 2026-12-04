@@ -5,6 +5,7 @@ const { FileIndex } = require('./file-index');
 const { buildTree } = require('./tree-builder');
 const { defaultClassify, uidForSeed } = require('../../utils/mount');
 const { getWsClient } = require('../../ipc/network/ws-event-handlers');
+const { getMcpClient } = require('../../ipc/network/mcp-event-handlers');
 const { transientManager } = require('../transient');
 
 // cold start only — collection-watcher handles live changes and writes through to the cache
@@ -124,6 +125,7 @@ class MountManager {
     try {
       getWsClient()?.closeForCollection(collectionUid);
     } catch (_) {}
+    getMcpClient()?.closeForCollection(collectionUid).catch(() => {});
 
     const entry = this.#mounts.get(collectionUid);
     if (!entry) return;
