@@ -113,6 +113,19 @@ export const modelFromPromptArguments = (args) => ({
   }))
 });
 
+// A required checkbox looks the same unchecked as untouched, so a new set of arguments sends false.
+export const initialArguments = (model) => {
+  const required = (model.children || []).filter((child) => child.required);
+
+  return Object.fromEntries(
+    required.flatMap((child) => {
+      if (child.kind === 'boolean') return [[child.label, false]];
+      const nested = child.kind === 'object' ? initialArguments(child) : {};
+      return Object.keys(nested).length ? [[child.label, nested]] : [];
+    })
+  );
+};
+
 const FITS = {
   string: (value) => typeof value === 'string',
   number: (value) => typeof value === 'number',
@@ -189,8 +202,8 @@ export const coerceInput = (node, rawString) => {
 
   if ((node.kind === 'number' || node.kind === 'integer') && JSON_NUMBER.test(rawString)) {
     const number = Number(rawString);
-    const losesPrecision = Number.isInteger(number) && !Number.isSafeInteger(number);
-    return losesPrecision ? rawString : number;
+    const isExact = Number.isFinite(number) && (!Number.isInteger(number) || Number.isSafeInteger(number));
+    return isExact ? number : rawString;
   }
 
   return rawString;

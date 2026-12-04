@@ -1,4 +1,4 @@
-import { buildFormModel, canShowAsForm, setAtPath, coerceInput, modelFromPromptArguments } from './index';
+import { buildFormModel, canShowAsForm, setAtPath, coerceInput, modelFromPromptArguments, initialArguments } from './index';
 import { Placeholder } from '../arguments-text';
 
 const object = (properties, extra) => ({ type: 'object', properties, ...extra });
@@ -189,7 +189,7 @@ describe('coerceInput', () => {
     expect(coerceInput(node('string'), '{{x}}')).toBe('{{x}}');
   });
 
-  it.each(['abc', '-', '5.', '12345678901234567890'])('sends the number input %j as typed', (raw) => {
+  it.each(['abc', '-', '5.', '12345678901234567890', '1e400'])('sends the number input %j as typed', (raw) => {
     expect(coerceInput(node('integer'), raw)).toBe(raw);
   });
 });
@@ -207,5 +207,25 @@ describe('modelFromPromptArguments', () => {
 
   it('copes with a prompt that takes nothing', () => {
     expect(modelFromPromptArguments(undefined).children).toEqual([]);
+  });
+});
+
+describe('initialArguments', () => {
+  it('starts required booleans as false, including inside required groups', () => {
+    const model = buildFormModel(object(
+      {
+        force: { type: 'boolean' },
+        dryRun: { type: 'boolean' },
+        options: object({ deep: { type: 'boolean' } }, { required: ['deep'] }),
+        extra: object({ deep: { type: 'boolean' } }, { required: ['deep'] })
+      },
+      { required: ['force', 'options'] }
+    ));
+
+    expect(initialArguments(model)).toEqual({ force: false, options: { deep: false } });
+  });
+
+  it('is empty when nothing has to be filled', () => {
+    expect(initialArguments(buildFormModel(undefined))).toEqual({});
   });
 });
