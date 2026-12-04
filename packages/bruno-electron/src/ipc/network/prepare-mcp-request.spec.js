@@ -6,8 +6,11 @@ jest.mock('../../utils/oauth2', () => ({
   getOAuth2TokenUsingAuthorizationCode: jest.fn()
 }));
 jest.mock('./cert-utils', () => ({ getCertsAndProxyConfig: jest.fn(async () => ({})) }));
+jest.mock('../../store/shell-env-state', () => ({ waitForShellEnv: jest.fn(async () => {}) }));
 
+const path = require('node:path');
 const { createMcpFetch } = require('./mcp-fetch');
+const { waitForShellEnv } = require('../../store/shell-env-state');
 const oauth2 = require('../../utils/oauth2');
 const { prepareMcpRequest, createMcpInterpolator } = require('./prepare-mcp-request');
 
@@ -171,15 +174,124 @@ describe('prepareMcpRequest', () => {
       .rejects.toThrow('oauth2 implicit grant is not supported for MCP');
   });
 
-  it('refuses stdio servers', async () => {
-    await expect(prepare({ transport: 'stdio', command: 'server' })).rejects.toThrow('stdio servers are not supported yet');
-    expect(createMcpFetch).not.toHaveBeenCalled();
-  });
-
   it('fills variables in a resource address', () => {
     const item = makeItem();
     const interpolate = createMcpInterpolator(item, makeCollection(item), environment, { id: '7' });
 
     expect(interpolate('notes://{{tenant}}/{{id}}')).toBe('notes://acme/7');
+  });
+});
+
+describe('prepareMcpRequest for a stdio server', () => {
+  const MASK = '••••••';
+  const root = path.resolve('/work/api');
+  const entry = (name, value, enabled = true) => ({ uid: name, name, value, enabled });
+  const variable = (name, value, secret = false) => ({ name, value, enabled: true, secret });
+  const stdioEnvironment = {
+    variables: [variable('bin', 'node'), variable('port', '8080'), variable('dir', 'servers'), variable('pass', 'hunter2', true)],
+    inheritedVariables: [variable('inherited', 's3cr3t', true)]
+  };
+
+  const prepareStdio = async (request, { environment = stdioEnvironment, collection = {}, rootOptions } = {}) => {
+    const item = makeItem({ transport: 'stdio', url: '', command: 'node', args: [], cwd: '', env: [], ...request });
+    return prepareMcpRequest(item, { ...makeCollection(item, rootOptions), pathname: root, ...collection }, environment, {});
+  };
+
+  it('fills variables in the command, each argument, the working directory and env values', async () => {
+    const { config, timeout } = await prepareStdio({
+      command: '{{bin}}',
+      args: ['--port', '{{port}}', 'a b', ''],
+      cwd: '{{dir}}',
+      env: [entry('PORT', '{{port}}'), entry('OFF', '1', false), entry('', 'nameless')]
+    });
+
+    expect(config).toEqual({
+      transport: 'stdio',
+      command: 'node',
+      args: ['--port', '8080', 'a b', ''],
+      cwd: path.join(root, 'servers'),
+      env: { PORT: '8080' }
+    });
+    expect(timeout).toBe(5000);
+  });
+
+  it('uses the collection root when there is no working directory', async () => {
+    const { config } = await prepareStdio({ cwd: '  ' });
+
+    expect(config.cwd).toBe(root);
+  });
+
+  it('keeps an absolute working directory', async () => {
+    const cwd = path.resolve('/opt/server');
+    const { config } = await prepareStdio({ cwd });
+
+    expect(config.cwd).toBe(cwd);
+  });
+
+  it('asks for a command when there is none', async () => {
+    await expect(prepareStdio({ command: ' ' })).rejects.toThrow('Enter a command');
+  });
+
+  it('ignores headers and auth, including inherited ones', async () => {
+    const prepared = await prepareStdio(
+      { headers: [header('X-A', '1')], auth: { mode: 'digest' } },
+      { rootOptions: { root: { request: { headers: [header('X-B', '2')], auth: { mode: 'ntlm' } } } } }
+    );
+
+    expect(Object.keys(prepared.config).sort()).toEqual(['args', 'command', 'cwd', 'env', 'transport']);
+    expect(prepared.config.env).toEqual({});
+    expect(prepared.oauth2Credentials).toBeUndefined();
+    expect(createMcpFetch).not.toHaveBeenCalled();
+  });
+
+  it('waits for the shell environment', async () => {
+    await prepareStdio();
+
+    expect(waitForShellEnv).toHaveBeenCalled();
+  });
+
+  it('resolves to the value of the active environment', async () => {
+    const other = { variables: [variable('port', '9090')] };
+
+    const first = await prepareStdio({ args: ['{{port}}'] });
+    const second = await prepareStdio({ args: ['{{port}}'] }, { environment: other });
+
+    expect(first.config.args).toEqual(['8080']);
+    expect(second.config.args).toEqual(['9090']);
+  });
+
+  it('masks secret variables everywhere in what the user is shown, but not in what runs', async () => {
+    const prepared = await prepareStdio(
+      {
+        command: '{{bin}}',
+        args: ['--auth={{pass}}', '{{inherited}}', '{{globalSecret}}', '{{port}}'],
+        env: [entry('A', 'x-{{pass}}'), entry('B', '{{port}}')]
+      },
+      { collection: { globalEnvironmentVariables: { globalSecret: 'g1' }, globalEnvSecrets: ['globalSecret'] } }
+    );
+
+    expect(prepared.config.args).toEqual(['--auth=hunter2', 's3cr3t', 'g1', '8080']);
+    expect(prepared.config.env).toEqual({ A: 'x-hunter2', B: '8080' });
+    expect(prepared.approval).toEqual({
+      command: 'node',
+      args: [`--auth=${MASK}`, MASK, MASK, '8080'],
+      cwd: root,
+      env: { A: `x-${MASK}`, B: '8080' }
+    });
+  });
+
+  it.each(['API_KEY', 'github_token', 'ClientSecret', 'DB_PASSWORD'])('masks the whole value of the env entry %s', async (name) => {
+    const prepared = await prepareStdio({ env: [entry(name, 'abc')] });
+
+    expect(prepared.config.env).toEqual({ [name]: 'abc' });
+    expect(prepared.approval.env).toEqual({ [name]: MASK });
+  });
+
+  it('does not let a variable name hide part of the command', async () => {
+    const environment = { variables: [variable('token_command', 'curl')] };
+
+    const prepared = await prepareStdio({ command: '{{token_command}}', args: ['{{token_command}}'] }, { environment });
+
+    expect(prepared.approval).toMatchObject({ command: 'curl', args: ['curl'] });
   });
 });

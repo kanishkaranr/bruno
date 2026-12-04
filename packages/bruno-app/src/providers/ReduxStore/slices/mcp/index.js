@@ -8,12 +8,14 @@ import {
   findCollectionByUid,
   findEnvironmentInCollection,
   getGlobalEnvironmentVariables,
-  getGlobalEnvironmentName
+  getGlobalEnvironmentName,
+  getGlobalEnvironmentVariablesMasked
 } from 'utils/collections/index';
 import { getMcpTarget } from 'utils/mcp/calls';
 import {
   connectMcpServer,
   closeMcpConnection,
+  approveMcpServer,
   refreshMcpServer,
   callMcpServer,
   cancelMcpServerCall
@@ -29,6 +31,8 @@ const newEntry = () => ({
   status: 'disconnected',
   error: null,
   attempt: null,
+  // What a stdio server would run, while the user is asked to allow it.
+  approval: null,
   connectedSettings: null,
   session: null,
   lists: null,
@@ -59,14 +63,26 @@ const slice = createSlice({
   initialState: {},
   reducers: {
     mcpConnectRequested: (state, { payload: { itemUid, attempt, settings } }) => {
-      Object.assign(entryFor(state, itemUid), { status: 'connecting', error: null, attempt, connectedSettings: settings });
+      Object.assign(entryFor(state, itemUid), {
+        status: 'connecting',
+        error: null,
+        attempt,
+        approval: null,
+        connectedSettings: settings
+      });
+    },
+    mcpApprovalRequested: (state, { payload: { itemUid, approval } }) => {
+      Object.assign(entryFor(state, itemUid), { status: 'disconnected', attempt: null, approval });
+    },
+    dismissMcpApproval: (state, { payload: { itemUid } }) => {
+      entryFor(state, itemUid).approval = null;
     },
     mcpConnected: (state, { payload: { itemUid, session, lists } }) => {
       Object.assign(entryFor(state, itemUid), { status: 'connected', error: null, session, lists });
     },
     mcpDisconnectRequested: (state, { payload: { itemUid } }) => {
       const entry = entryFor(state, itemUid);
-      Object.assign(entry, { status: 'disconnected', error: null, attempt: null });
+      Object.assign(entry, { status: 'disconnected', error: null, attempt: null, approval: null });
       markListsStale(entry);
     },
     mcpStatusChanged: (state, { payload: { itemUid, status, error } }) => {
@@ -114,6 +130,8 @@ const slice = createSlice({
 
 export const {
   mcpConnectRequested,
+  mcpApprovalRequested,
+  dismissMcpApproval,
   mcpConnected,
   mcpDisconnectRequested,
   mcpStatusChanged,
@@ -136,6 +154,7 @@ const getRequestContext = (state, collectionUid) => {
   const { globalEnvironments, activeGlobalEnvironmentUid } = state.globalEnvironments;
   collection.globalEnvironmentVariables = getGlobalEnvironmentVariables({ globalEnvironments, activeGlobalEnvironmentUid });
   collection.globalEnvironmentName = getGlobalEnvironmentName({ globalEnvironments, activeGlobalEnvironmentUid });
+  collection.globalEnvSecrets = getGlobalEnvironmentVariablesMasked({ globalEnvironments, activeGlobalEnvironmentUid });
 
   const environment = resolveEnvironmentInheritance({
     environments: collection.environments,
@@ -163,9 +182,27 @@ export const connectMcp = (item, collectionUid) => async (dispatch, getState) =>
 
   if (result.success) {
     dispatch(mcpConnected({ itemUid, session: result.session, lists: result.lists }));
+  } else if (result.approvalRequired) {
+    const approval = { ...result.approvalRequired, collectionPath: context.collection.pathname };
+    dispatch(mcpApprovalRequested({ itemUid, approval }));
   } else {
     dispatch(mcpStatusChanged({ itemUid, status: 'error', error: result.error }));
   }
+};
+
+export const approveMcp = (item, collectionUid) => async (dispatch, getState) => {
+  const itemUid = item.uid;
+  const { collectionPath, hash } = getState().mcp[itemUid].approval;
+  dispatch(dismissMcpApproval({ itemUid }));
+
+  const result = await approveMcpServer({ collectionPath, hash })
+    .catch((error) => ({ success: false, error: { message: error.message } }));
+  if (!result.success) {
+    dispatch(mcpStatusChanged({ itemUid, status: 'error', error: result.error }));
+    return;
+  }
+
+  await dispatch(connectMcp(item, collectionUid));
 };
 
 export const disconnectMcp = (itemUid) => async (dispatch) => {

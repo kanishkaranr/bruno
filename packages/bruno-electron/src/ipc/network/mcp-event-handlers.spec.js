@@ -1,3 +1,12 @@
+const mockFile = {};
+
+jest.mock('electron-store', () => {
+  const { get, set } = jest.requireActual('lodash');
+  return jest.fn().mockImplementation(() => ({
+    get: (key, defaultValue) => get(mockFile, key, defaultValue),
+    set: (key, value) => set(mockFile, key, value)
+  }));
+});
 jest.mock('electron', () => ({
   ipcMain: { handle: jest.fn() },
   app: { on: jest.fn(), getPath: () => require('node:os').tmpdir(), getVersion: () => '1.0.0' }
@@ -137,5 +146,66 @@ describe('mcp-event-handlers', () => {
     handler();
 
     expect(client.closeAll).toHaveBeenCalled();
+  });
+
+  describe('stdio approval', () => {
+    const stdioConfig = { transport: 'stdio', command: 'node', args: ['server.js'], cwd: '/work/api', env: { TOKEN: 'abc' } };
+    const shown = { command: 'node', args: ['server.js'], cwd: '/work/api', env: { TOKEN: '••••••' } };
+    const first = { uid: 'col1', pathname: '/work/api' };
+    const connect = (target = first) => invoke('renderer:mcp:connect', { item, collection: target });
+    const approve = (hash, collectionPath = first.pathname) => invoke('renderer:mcp:approve', { collectionPath, hash });
+    const resolveTo = (config) => prepareMcpRequest.mockResolvedValue({ itemUid: 'item1', config, approval: shown, timeout: 5000 });
+
+    beforeEach(() => {
+      Object.keys(mockFile).forEach((key) => delete mockFile[key]);
+      resolveTo(stdioConfig);
+    });
+
+    it('asks before the first run and starts nothing', async () => {
+      const result = await connect();
+
+      expect(result).toEqual({ success: false, approvalRequired: { hash: expect.stringMatching(/^[0-9a-f]{64}$/), ...shown } });
+      expect(client.connect).not.toHaveBeenCalled();
+    });
+
+    it('connects once approved, and does not ask again for the same values', async () => {
+      const { approvalRequired } = await connect();
+      await expect(approve(approvalRequired.hash)).resolves.toEqual({ success: true });
+
+      await expect(connect()).resolves.toMatchObject({ success: true });
+      await expect(connect()).resolves.toMatchObject({ success: true });
+      expect(client.connect).toHaveBeenCalledTimes(2);
+      expect(client.connect).toHaveBeenCalledWith(expect.objectContaining({ config: stdioConfig }));
+    });
+
+    it('asks again when the resolved values change', async () => {
+      const { approvalRequired } = await connect();
+      await approve(approvalRequired.hash);
+      resolveTo({ ...stdioConfig, env: { TOKEN: 'changed' } });
+
+      const result = await connect();
+
+      expect(result.approvalRequired.hash).not.toBe(approvalRequired.hash);
+      expect(client.connect).not.toHaveBeenCalled();
+    });
+
+    it('asks again for the same command in another collection', async () => {
+      const { approvalRequired } = await connect();
+      await approve(approvalRequired.hash);
+
+      const result = await connect({ uid: 'col2', pathname: '/work/clone' });
+
+      expect(result.approvalRequired.hash).toBe(approvalRequired.hash);
+      expect(client.connect).not.toHaveBeenCalled();
+    });
+
+    it('approves only a hash it is waiting on, in the collection it asked for', async () => {
+      const { approvalRequired } = await connect();
+
+      await expect(approve('0'.repeat(64))).resolves.toMatchObject({ success: false });
+      await expect(approve(approvalRequired.hash, '/work/clone')).resolves.toMatchObject({ success: false });
+      await expect(connect()).resolves.toMatchObject({ success: false });
+      expect(client.connect).not.toHaveBeenCalled();
+    });
   });
 });

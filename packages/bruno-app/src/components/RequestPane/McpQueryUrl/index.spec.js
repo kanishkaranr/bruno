@@ -18,8 +18,18 @@ jest.mock('components/SingleLineEditor/index', () => ({ value, onChange }) => (
 jest.mock('providers/ReduxStore/slices/mcp', () => ({
   connectMcp: jest.fn((item) => ({ type: 'connect', itemUid: item.uid })),
   disconnectMcp: jest.fn((itemUid) => ({ type: 'disconnect', itemUid })),
+  approveMcp: jest.fn((item) => ({ type: 'approve', itemUid: item.uid })),
+  dismissMcpApproval: jest.fn((payload) => ({ type: 'dismiss', ...payload })),
   getConnectionSettings: (item) => ({ ...(item.draft || item).request })
 }));
+
+jest.mock('components/RequestPane/McpApprovalModal', () => ({ approval, onApprove, onCancel }) => (
+  <div data-testid="approval">
+    {approval.command}
+    <button type="button" onClick={onApprove}>yes</button>
+    <button type="button" onClick={onCancel}>no</button>
+  </div>
+));
 
 jest.mock('providers/ReduxStore/slices/collections', () => ({
   updateMcpConfig: (payload) => ({ type: 'update', ...payload })
@@ -81,6 +91,30 @@ describe('McpQueryUrl', () => {
     fireEvent.change(screen.getByTestId('address'), { target: { value: 'node' } });
 
     expect(mockDispatch).toHaveBeenLastCalledWith(expect.objectContaining({ patch: { command: 'node' } }));
+  });
+
+  it('shows no approval dialog unless one is wanted', () => {
+    renderUrlBar();
+    expect(screen.queryByTestId('approval')).toBeNull();
+  });
+
+  it('passes the answer to the approval on', () => {
+    mockConnection = { status: 'disconnected', approval: { command: 'node' } };
+    renderUrlBar();
+
+    expect(screen.getByTestId('approval').textContent).toContain('node');
+    fireEvent.click(screen.getByText('yes'));
+    expect(mockDispatch).toHaveBeenLastCalledWith({ type: 'approve', itemUid: 'item1' });
+    fireEvent.click(screen.getByText('no'));
+    expect(mockDispatch).toHaveBeenLastCalledWith({ type: 'dismiss', itemUid: 'item1' });
+  });
+
+  it('lets a command path contain spaces', () => {
+    renderUrlBar({ ...item, request: { ...item.request, transport: 'stdio' } });
+
+    fireEvent.change(screen.getByTestId('address'), { target: { value: '/opt/My ' } });
+
+    expect(mockDispatch).toHaveBeenLastCalledWith(expect.objectContaining({ patch: { command: '/opt/My ' } }));
   });
 
   it('says to reconnect once the settings differ from the live connection', () => {

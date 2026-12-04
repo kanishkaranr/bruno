@@ -5,6 +5,8 @@ import mcpReducer, {
   mcpLogReceived,
   mcpListChanged,
   connectMcp,
+  approveMcp,
+  dismissMcpApproval,
   disconnectMcp,
   getConnectionSettings,
   mcpTargetSelected,
@@ -142,6 +144,74 @@ describe('mcp thunks', () => {
 
     expect(entry(store.getState().mcp).status).toBe('disconnected');
     expect(invoke.mock.calls.filter(([channel]) => channel === 'renderer:mcp:close')).toHaveLength(2);
+  });
+
+  const approvalRequired = { hash: 'h1', command: 'node', args: [], cwd: '/work', env: {} };
+  const askingStore = async () => {
+    invoke.mockResolvedValueOnce({ success: false, approvalRequired });
+    const store = makeStore();
+    await store.dispatch(connectMcp(item, 'col1'));
+    return store;
+  };
+  const channels = () => invoke.mock.calls.map(([channel]) => channel);
+
+  it('waits for approval instead of reporting a failure', async () => {
+    collection.pathname = '/work';
+
+    const store = await askingStore();
+
+    expect(entry(store.getState().mcp)).toMatchObject({
+      status: 'disconnected',
+      error: null,
+      approval: { ...approvalRequired, collectionPath: '/work' }
+    });
+  });
+
+  it('records the approval and then connects', async () => {
+    collection.pathname = '/work';
+    const store = await askingStore();
+
+    await store.dispatch(approveMcp(item, 'col1'));
+
+    expect(invoke).toHaveBeenCalledWith('renderer:mcp:approve', { collectionPath: '/work', hash: 'h1' });
+    expect(channels()).toEqual(['renderer:mcp:connect', 'renderer:mcp:approve', 'renderer:mcp:connect']);
+    expect(entry(store.getState().mcp)).toMatchObject({ status: 'connected', approval: null });
+  });
+
+  it('shows why an approval was refused', async () => {
+    const store = await askingStore();
+    invoke.mockResolvedValueOnce({ success: false, error: { message: 'Nothing is waiting for this approval' } });
+
+    await store.dispatch(approveMcp(item, 'col1'));
+
+    expect(entry(store.getState().mcp)).toMatchObject({ status: 'error', error: { message: 'Nothing is waiting for this approval' } });
+    expect(channels()).toHaveLength(2);
+  });
+
+  it('starts nothing when the approval is dismissed', async () => {
+    const store = await askingStore();
+
+    store.dispatch(dismissMcpApproval({ itemUid }));
+
+    expect(entry(store.getState().mcp)).toMatchObject({ status: 'disconnected', approval: null });
+    expect(channels()).toEqual(['renderer:mcp:connect']);
+  });
+
+  it('tells the main process which global variables are secret', async () => {
+    const store = configureStore({
+      reducer: {
+        mcp: mcpReducer,
+        collections: () => ({ collections: [collection] }),
+        globalEnvironments: () => ({
+          activeGlobalEnvironmentUid: 'g1',
+          globalEnvironments: [{ uid: 'g1', name: 'Global', variables: [{ name: 'pass', value: 'x', enabled: true, secret: true }] }]
+        })
+      }
+    });
+
+    await store.dispatch(connectMcp(item, 'col1'));
+
+    expect(invoke.mock.calls[0][1].collection.globalEnvSecrets).toEqual(['pass']);
   });
 
   it('compares connection settings from the draft', () => {

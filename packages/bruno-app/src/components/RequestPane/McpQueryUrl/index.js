@@ -4,9 +4,10 @@ import isEqual from 'lodash/isEqual';
 import { useDispatch, useSelector } from 'react-redux';
 import { IconCaretDown, IconDeviceFloppy } from '@tabler/icons';
 import SingleLineEditor from 'components/SingleLineEditor/index';
+import McpApprovalModal from 'components/RequestPane/McpApprovalModal';
 import { updateMcpConfig } from 'providers/ReduxStore/slices/collections';
 import { saveRequest } from 'providers/ReduxStore/slices/collections/actions';
-import { connectMcp, disconnectMcp, getConnectionSettings } from 'providers/ReduxStore/slices/mcp';
+import { approveMcp, connectMcp, disconnectMcp, dismissMcpApproval, getConnectionSettings } from 'providers/ReduxStore/slices/mcp';
 import { useTheme } from 'providers/Theme';
 import { hasRequestChanges } from 'utils/collections';
 import Button from 'ui/Button';
@@ -25,6 +26,7 @@ const McpQueryUrl = ({ item, collection }) => {
   const { theme, displayedTheme } = useTheme();
   const status = useSelector((state) => state.mcp[item.uid]?.status);
   const connectedSettings = useSelector((state) => state.mcp[item.uid]?.connectedSettings);
+  const approval = useSelector((state) => state.mcp[item.uid]?.approval);
   const hasChanges = useMemo(() => hasRequestChanges(item), [item]);
 
   const transport = get(item, `${item.draft ? 'draft.' : ''}request.transport`, 'http');
@@ -43,7 +45,6 @@ const McpQueryUrl = ({ item, collection }) => {
   const transportItems = Object.entries(TRANSPORTS).map(([id, { label }]) => ({
     id,
     label,
-    testId: `mcp-transport-${id}`,
     onClick: () => update({ transport: id })
   }));
 
@@ -52,7 +53,7 @@ const McpQueryUrl = ({ item, collection }) => {
       <div className="flex items-center h-full">
         <div className="input-container flex items-center flex-1 min-w-0 h-full">
           <span className="method-mcp text-xs font-medium px-[10px]">MCP</span>
-          <MenuDropdown items={transportItems} selectedItemId={transport} placement="bottom-start">
+          <MenuDropdown items={transportItems} selectedItemId={transport} placement="bottom-start" data-testid="mcp-transport">
             <button type="button" className="transport flex items-center gap-1" data-testid="mcp-transport">
               {TRANSPORTS[transport].label}
               <IconCaretDown size={12} strokeWidth={2} />
@@ -61,7 +62,7 @@ const McpQueryUrl = ({ item, collection }) => {
           <div className="flex-1 min-w-0 h-full flex items-center" data-testid="mcp-address">
             <SingleLineEditor
               value={address}
-              onChange={(value) => update({ [field]: value.trim() })}
+              onChange={(value) => update({ [field]: transport === 'http' ? value.trim() : value })}
               onSave={save}
               onRun={connect}
               placeholder={placeholder}
@@ -96,6 +97,13 @@ const McpQueryUrl = ({ item, collection }) => {
           {BUTTON_LABELS[status] || 'Connect'}
         </Button>
       </div>
+      {approval && (
+        <McpApprovalModal
+          approval={approval}
+          onApprove={() => dispatch(approveMcp(item, collection.uid))}
+          onCancel={() => dispatch(dismissMcpApproval({ itemUid: item.uid }))}
+        />
+      )}
     </StyledWrapper>
   );
 };

@@ -80,6 +80,21 @@ describe('reading back a save that added a call', () => {
   });
 });
 
+describe('re-reading a stdio MCP request', () => {
+  it('keeps the uids of env entries, so their rows are not replaced', () => {
+    const state = stateWithItem();
+    state.collections[0].items[0].request.env = [{ uid: 'before', name: 'A', value: '1', enabled: true }];
+    const data = savedItem();
+    data.request.env = [{ uid: 'after', name: 'A', value: '2', enabled: true }];
+
+    const next = collectionsReducer(state, collectionChangeFileEvent({
+      file: { meta: { collectionUid: 'col1', name: 'Server.yml', pathname: '/c/Server.yml' }, data }
+    }));
+
+    expect(itemIn(next).request.env).toEqual([{ uid: 'before', name: 'A', value: '2', enabled: true }]);
+  });
+});
+
 describe('areItemsTheSameExceptSeqUpdate for MCP', () => {
   const withEntries = (uid) => {
     const item = savedItem();

@@ -178,7 +178,8 @@ const REQUEST_UID_PATHS = [
   'body.multipartForm',
   'body.file',
   'body.ws',
-  'body.mcp'
+  'body.mcp',
+  'env'
 ];
 
 const ROOT_UID_PATHS = ['request.headers', 'request.vars.req', 'request.vars.res'];

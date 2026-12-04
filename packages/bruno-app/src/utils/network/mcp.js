@@ -3,6 +3,8 @@ const invoke = (channel, payload) => window.ipcRenderer.invoke(channel, payload)
 
 export const connectMcpServer = (payload) => invoke('renderer:mcp:connect', payload);
 
+export const approveMcpServer = (payload) => invoke('renderer:mcp:approve', payload);
+
 export const closeMcpConnection = (itemUid) => invoke('renderer:mcp:close', { itemUid });
 
 export const refreshMcpServer = (itemUid) => invoke('renderer:mcp:refresh', { itemUid });

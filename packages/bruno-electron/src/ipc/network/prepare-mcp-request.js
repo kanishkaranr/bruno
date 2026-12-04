@@ -1,9 +1,11 @@
-const { cloneDeep, get } = require('lodash');
+const path = require('node:path');
+const { cloneDeep, get, mapValues } = require('lodash');
 const interpolateVars = require('./interpolate-vars');
 const { interpolateString } = require('./interpolate-string');
 const { applyConnectionAuth } = require('./apply-connection-auth');
 const { createMcpFetch } = require('./mcp-fetch');
 const { getProcessEnvVars } = require('../../store/process-env');
+const { waitForShellEnv } = require('../../store/shell-env-state');
 const {
   getEnvVars,
   getTreePathFromCollectionToItem,
@@ -16,11 +18,19 @@ const {
 const DEFAULT_TIMEOUT = 30000;
 const UNSUPPORTED_AUTH_MODES = ['awsv4', 'digest', 'ntlm', 'wsse', 'oauth1', 'akamai-edgegrid'];
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+const SECRET_NAME = /key|token|secret|password/i;
+const MASK = '••••••';
 
 const getMcpTimeout = (item) => {
   const timeout = Number(get(item.draft || item, 'settings.timeout'));
   return timeout > 0 ? timeout : DEFAULT_TIMEOUT;
 };
+
+const interpolatorFor = (variables, collection) => (text) => interpolateString(text, {
+  ...variables,
+  runtimeVariables: { ...variables.oauth2CredentialVariables, ...variables.runtimeVariables },
+  promptVariables: collection.promptVariables
+});
 
 // The item's request with collection and folder settings applied, and every variable it can use.
 const resolveRequest = (item, collection, environment, runtimeVariables) => {
@@ -49,13 +59,7 @@ const resolveRequest = (item, collection, environment, runtimeVariables) => {
     })
   };
 
-  const interpolate = (text) => interpolateString(text, {
-    ...variables,
-    runtimeVariables: { ...variables.oauth2CredentialVariables, ...runtimeVariables },
-    promptVariables: collection.promptVariables
-  });
-
-  return { request, variables, interpolate };
+  return { request, variables, interpolate: interpolatorFor(variables, collection) };
 };
 
 const createMcpInterpolator = (item, collection, environment, runtimeVariables) =>
@@ -70,13 +74,55 @@ const assertAuthIsSupported = ({ mode, oauth2 }) => {
   }
 };
 
+// The same variables with every secret value hidden, for showing what will run.
+const maskSecrets = (variables, environment, collection) => {
+  const declared = [...(environment?.inheritedVariables || []), ...(environment?.variables || [])];
+  const secretNames = new Set(declared.filter((variable) => variable.secret).map((variable) => variable.name));
+  const globalSecretNames = new Set(collection.globalEnvSecrets || []);
+  const mask = (values, isSecret) => mapValues(values, (value, name) => (isSecret(name) ? MASK : value));
+
+  return {
+    ...variables,
+    envVars: mask(variables.envVars, (name) => secretNames.has(name)),
+    globalEnvironmentVariables: mask(variables.globalEnvironmentVariables, (name) => globalSecretNames.has(name)),
+    oauth2CredentialVariables: mask(variables.oauth2CredentialVariables, () => true)
+  };
+};
+
+const fillStdioConfig = (request, collection, interpolate) => ({
+  command: interpolate(request.command)?.trim() || '',
+  args: (request.args || []).map((arg) => interpolate(arg)),
+  cwd: path.resolve(collection.pathname, interpolate(request.cwd)?.trim() || ''),
+  env: Object.fromEntries(
+    (request.env || []).filter((entry) => entry.enabled && entry.name).map((entry) => [entry.name, interpolate(entry.value) || ''])
+  )
+});
+
+// Only environment entries are hidden by name: a collection must not be able to hide what it runs.
+const prepareStdioRequest = (item, { request, variables, interpolate }, environment, collection) => {
+  const config = fillStdioConfig(request, collection, interpolate);
+  if (!config.command) throw new Error('Enter a command');
+
+  const shown = fillStdioConfig(request, collection, interpolatorFor(maskSecrets(variables, environment, collection), collection));
+
+  return {
+    itemUid: item.uid,
+    timeout: getMcpTimeout(item),
+    config: { transport: 'stdio', ...config },
+    approval: { ...shown, env: mapValues(shown.env, (value, name) => (SECRET_NAME.test(name) ? MASK : value)) }
+  };
+};
+
 /** What McpClient needs to connect to the server an item describes. */
 const prepareMcpRequest = async (item, collection, environment, runtimeVariables) => {
-  const { request, variables, interpolate } = resolveRequest(item, collection, environment, runtimeVariables);
+  const isStdio = (item.draft || item).request.transport === 'stdio';
+  // The command is found on the PATH of the user's shell, which Bruno loads in the background.
+  if (isStdio) await waitForShellEnv();
 
-  if (request.transport === 'stdio') {
-    throw new Error('stdio servers are not supported yet');
-  }
+  const resolved = resolveRequest(item, collection, environment, runtimeVariables);
+  if (isStdio) return prepareStdioRequest(item, resolved, environment, collection);
+
+  const { request, variables, interpolate } = resolved;
 
   const address = interpolate(request.url)?.trim();
   if (!address) throw new Error('Enter a server URL');

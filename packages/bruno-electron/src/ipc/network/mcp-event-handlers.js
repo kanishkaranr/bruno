@@ -2,8 +2,12 @@ const { ipcMain, app } = require('electron');
 const { McpClient, toMcpError } = require('@usebruno/requests');
 const { prepareMcpRequest, createMcpInterpolator, getMcpTimeout } = require('./prepare-mcp-request');
 const interpolateMcpArguments = require('./interpolate-mcp-arguments');
+const { hashStdioConfig, McpApprovalStore } = require('../../store/mcp-approvals');
 
 let mcpClient;
+let approvals;
+// Hashes the user has been asked about and not yet answered, by collection path.
+const awaitingApproval = new Map();
 
 // The renderer gets failures as results, so that the server's details survive IPC.
 const toResult = async (run) => {
@@ -32,9 +36,22 @@ const connectMcp = (sendEvent) => (event, { item, collection, environment, runti
   const prepared = await prepareMcpRequest(item, collection, environment, runtimeVariables);
   shareOauth2Credentials(sendEvent, prepared, collection.uid);
 
-  const { itemUid, config, timeout } = prepared;
+  const { itemUid, config, timeout, approval } = prepared;
+  if (config.transport === 'stdio') {
+    const hash = hashStdioConfig(config);
+    if (!approvals.isApproved(collection.pathname, hash)) {
+      awaitingApproval.set(collection.pathname, (awaitingApproval.get(collection.pathname) || new Set()).add(hash));
+      return { success: false, approvalRequired: { hash, ...approval } };
+    }
+  }
+
   const session = await mcpClient.connect({ itemUid, collectionUid: collection.uid, config, timeout });
   return { session, lists: await mcpClient.list(itemUid) };
+});
+
+const approveMcp = (event, { collectionPath, hash }) => toResult(async () => {
+  if (!awaitingApproval.get(collectionPath)?.delete(hash)) throw new Error('Nothing is waiting for this approval');
+  approvals.approve(collectionPath, hash);
 });
 
 const refreshMcp = (event, { itemUid }) => toResult(async () => ({ lists: await mcpClient.list(itemUid) }));
@@ -76,8 +93,11 @@ const registerMcpEventHandlers = (window) => {
   };
 
   mcpClient = new McpClient(sendEvent);
+  approvals = new McpApprovalStore();
+  awaitingApproval.clear();
 
   ipcMain.handle('renderer:mcp:connect', connectMcp(sendEvent));
+  ipcMain.handle('renderer:mcp:approve', approveMcp);
   ipcMain.handle('renderer:mcp:refresh', refreshMcp);
   ipcMain.handle('renderer:mcp:call', callMcp);
   ipcMain.handle('renderer:mcp:cancel', cancelMcp);
@@ -95,6 +115,7 @@ module.exports = {
   registerMcpEventHandlers,
   getMcpClient,
   connectMcp,
+  approveMcp,
   refreshMcp,
   callMcp,
   cancelMcp,

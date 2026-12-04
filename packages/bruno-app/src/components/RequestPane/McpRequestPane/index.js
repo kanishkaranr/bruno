@@ -5,6 +5,9 @@ import { useDispatch, useSelector } from 'react-redux';
 import Documentation from 'components/Documentation';
 import DocsAction from 'components/Documentation/DocsAction';
 import RequestHeaders from 'components/RequestPane/RequestHeaders';
+import McpArguments from 'components/RequestPane/McpStdioSettings/McpArguments';
+import McpEnvironment from 'components/RequestPane/McpStdioSettings/McpEnvironment';
+import McpWorkingDirectory from 'components/RequestPane/McpStdioSettings/McpWorkingDirectory';
 import VarsTable from 'components/RequestPane/Vars/VarsTable';
 import StatusDot from 'components/StatusDot';
 import { updateRequestPaneTab } from 'providers/ReduxStore/slices/tabs';
@@ -30,14 +33,25 @@ const McpRequestPane = ({ item, collection }) => {
   const request = get(item.draft || item, 'request', {});
   const requestVars = get(request, 'vars.req', []);
 
+  // A program takes arguments and an environment where a server takes headers and auth.
+  const connectionTabs = request.transport === 'stdio'
+    ? [
+        { key: 'args', label: 'Arguments', indicator: request.args?.length ? <sup className="ml-[.125rem] font-medium">{request.args.length}</sup> : null },
+        { key: 'env', label: 'Environment', indicator: count(request.env || []) },
+        { key: 'cwd', label: 'Working directory', indicator: request.cwd ? <StatusDot type="default" /> : null }
+      ]
+    : [
+        { key: 'headers', label: 'Headers', indicator: count(request.headers || []) },
+        {
+          key: 'auth',
+          label: 'Auth',
+          indicator: hasEffectiveAuth(collection, item, AUTH_MODES_WS) ? <StatusDot type="default" dataTestId="auth" /> : null
+        }
+      ];
+
   const tabs = [
     { key: 'body', label: 'Calls' },
-    { key: 'headers', label: 'Headers', indicator: count(request.headers || []) },
-    {
-      key: 'auth',
-      label: 'Auth',
-      indicator: hasEffectiveAuth(collection, item, AUTH_MODES_WS) ? <StatusDot type="default" dataTestId="auth" /> : null
-    },
+    ...connectionTabs,
     { key: 'vars', label: 'Vars', indicator: count(requestVars) },
     { key: 'settings', label: 'Settings' },
     { key: 'docs', label: 'Docs', indicator: request.docs ? <StatusDot type="default" /> : null }
@@ -47,6 +61,9 @@ const McpRequestPane = ({ item, collection }) => {
     body: () => <McpCalls item={item} collection={collection} />,
     headers: () => <RequestHeaders item={item} collection={collection} />,
     auth: () => <McpAuth item={item} collection={collection} />,
+    args: () => <McpArguments item={item} collection={collection} />,
+    env: () => <McpEnvironment item={item} collection={collection} />,
+    cwd: () => <McpWorkingDirectory item={item} collection={collection} />,
     // MCP has no response variables, only the ones set before a request.
     vars: () => (
       <VarsTable item={item} collection={collection} vars={requestVars} varType="request" isDraft={Boolean(item.draft)} />
@@ -54,7 +71,7 @@ const McpRequestPane = ({ item, collection }) => {
     settings: () => <McpSettings item={item} collection={collection} />,
     docs: () => <Documentation item={item} collection={collection} />
   };
-  const activeTab = panels[requestPaneTab] ? requestPaneTab : 'body';
+  const activeTab = tabs.some((tab) => tab.key === requestPaneTab) ? requestPaneTab : 'body';
 
   const rightContent = activeTab === 'docs' ? (
     <div ref={rightContentRef}>

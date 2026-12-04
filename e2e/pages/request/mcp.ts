@@ -1,4 +1,5 @@
 import { Page, expect, test } from '../../playwright';
+import { selectRequestPaneTab } from './pane';
 
 export const buildMcpLocators = (page: Page) => ({
   addressEditor: () => page.getByTestId('mcp-address').locator('.CodeMirror'),
@@ -20,8 +21,46 @@ export const buildMcpLocators = (page: Page) => ({
   result: () => page.getByTestId('mcp-result'),
   failedBadge: () => page.getByTestId('mcp-failed'),
   tab: (name: 'response' | 'messages' | 'logs') => page.getByTestId(`mcp-tab-${name}`),
-  messages: () => page.getByTestId('mcp-message')
+  messages: () => page.getByTestId('mcp-message'),
+  logEntries: () => page.getByTestId('mcp-response-pane'),
+  transport: () => page.getByTestId('mcp-transport'),
+  transportOption: (transport: 'http' | 'stdio') => page.getByTestId(`mcp-transport-${transport}`),
+  addArgumentButton: () => page.getByTestId('mcp-arg-add'),
+  argumentEditor: (index: number) => page.getByTestId('mcp-arg').nth(index).locator('.CodeMirror'),
+  envRow: (index: number) => page.getByTestId('mcp-env').locator('tbody tr').nth(index),
+  cwdEditor: () => page.getByTestId('mcp-cwd').locator('.CodeMirror'),
+  approval: () => page.getByTestId('mcp-approval'),
+  approveButton: () => page.getByTestId('mcp-approval-approve'),
+  cancelApprovalButton: () => page.getByTestId('mcp-approval-cancel')
 });
+
+/** Switch the open MCP request to stdio and enter what it runs. */
+export const configureStdioServer = async (
+  page: Page,
+  { command, args, env }: { command: string; args: string[]; env: Record<string, string> }
+) => {
+  await test.step('Configure a stdio server', async () => {
+    const mcp = buildMcpLocators(page);
+    await mcp.transport().click();
+    await mcp.transportOption('stdio').click();
+    await mcp.addressEditor().click();
+    await page.keyboard.insertText(command);
+
+    await selectRequestPaneTab(page, 'Arguments');
+    for (const [index, arg] of args.entries()) {
+      await mcp.addArgumentButton().click();
+      await mcp.argumentEditor(index).click();
+      await page.keyboard.insertText(arg);
+    }
+
+    await selectRequestPaneTab(page, 'Environment');
+    for (const [index, [name, value]] of Object.entries(env).entries()) {
+      await mcp.envRow(index).getByTestId('column-name').locator('input').fill(name);
+      await mcp.envRow(index).getByTestId('column-value').locator('.CodeMirror').click();
+      await page.keyboard.insertText(value);
+    }
+  });
+};
 
 /** Type the server address into the open MCP request and connect to it. */
 export const connectMcpServerAt = async (page: Page, url?: string) => {
