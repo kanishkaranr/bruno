@@ -12,8 +12,22 @@ const stripLastLine = (text) => {
   return text.replace(/(\r?\n)$/, '');
 };
 
+const TEXT_BLOCK_DELIMITER = '\'\'\'';
+
+// The parser trims dictionary values and reads a leading ''' as the start of a text block.
+const needsJson = (value) => value !== value.trim() || /[\r\n]/.test(value) || value.startsWith(TEXT_BLOCK_DELIMITER);
+
+const mcpLine = (key, value) => (needsJson(value) ? `${key}_json: ${JSON.stringify(value)}` : `${key}: ${value}`);
+
+const mcpArguments = (text) =>
+  text.includes(TEXT_BLOCK_DELIMITER)
+    ? `arguments_json: ${JSON.stringify(text)}`
+    : `arguments: ${TEXT_BLOCK_DELIMITER}\n${indentString(text)}\n${TEXT_BLOCK_DELIMITER}`;
+
+const mcpBlock = (name, lines) => `${name} {\n${indentString(lines.join('\n'))}\n}\n\n`;
+
 const jsonToBru = (json) => {
-  const { meta, http, grpc, ws, params, headers, metadata, auth, body, script, tests, vars, assertions, settings, app, docs, examples } = json;
+  const { meta, http, grpc, ws, mcp, params, headers, metadata, auth, body, script, tests, vars, assertions, settings, app, docs, examples } = json;
 
   let bru = '';
 
@@ -116,6 +130,24 @@ const jsonToBru = (json) => {
 }
 
 `;
+  }
+
+  if (mcp) {
+    const { transport, url, auth, command, cwd, args, env } = mcp;
+    const lines = [`transport: ${transport || 'http'}`];
+    if (url) lines.push(`url: ${getValueUrl(url)}`);
+    if (auth) lines.push(`auth: ${auth}`);
+    if (command) lines.push(`command: ${getValueString(command)}`);
+    if (cwd) lines.push(`cwd: ${getValueString(cwd)}`);
+    bru += mcpBlock('mcp', lines);
+
+    if (args?.length) {
+      bru += mcpBlock('mcp:args', args.map((arg) => mcpLine('arg', arg)));
+    }
+
+    if (env?.length) {
+      bru += mcpBlock('mcp:env', env.map((item) => `${serializeAnnotations(buildAnnotationsFromKVItem(item))}${item.enabled === false ? '~' : ''}${getKeyString(item.name)}: ${getValueString(item.value)}`));
+    }
   }
 
   if (params && params.length) {
@@ -667,6 +699,17 @@ ${indentString(body.sparql)}
         bru += '}\n\n';
       });
     }
+  }
+
+  if (body && Array.isArray(body.mcp)) {
+    body.mcp.forEach((call) => {
+      const lines = [mcpLine('title', call.title || ''), `type: ${call.type}`];
+      if (call.name) lines.push(mcpLine('name', call.name));
+      if (call.uri) lines.push(mcpLine('uri', call.uri));
+      if (call.selected) lines.push('selected: true');
+      if (call.arguments) lines.push(mcpArguments(call.arguments));
+      bru += mcpBlock('body:mcp', lines);
+    });
   }
 
   let reqvars = _.get(vars, 'req');

@@ -1,0 +1,31 @@
+meta {
+  name: Orders server
+  type: mcp
+  seq: 1
+}
+
+mcp {
+  transport: stdio
+  command: npx
+  cwd: .
+}
+
+mcp:args {
+  arg: -y
+  arg: some-mcp-server
+}
+
+mcp:env {
+  API_KEY: {{apiKey}}
+  ~DEBUG: 1
+}
+
+body:mcp {
+  title: admin user
+  type: tool
+  name: get_user
+  selected: true
+  arguments: '''
+    { "id": "{{userId}}" }
+  '''
+}

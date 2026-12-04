@@ -41,9 +41,9 @@ const ANNOTATIONS_KEY = Symbol('annotations');
  *
  */
 const grammar = ohm.grammar(`Bru {
-  BruFile = (meta | http | grpc | ws | query | params | headers | metadata | auths | bodies | varsandassert | script | tests | app | settings | docs | example)*
+  BruFile = (meta | http | grpc | ws | mcp | mcpargs | mcpenv | query | params | headers | metadata | auths | bodies | varsandassert | script | tests | app | settings | docs | example)*
   auths = authawsv4 | authbasic | authbearer | authdigest | authNTLM | authOAuth1 | authOAuth2 | authwsse | authapikey | authedgegrid | authOauth2Configs
-  bodies = bodyjson | bodytext | bodyxml | bodysparql | bodygraphql | bodygraphqlvars | bodyforms | body | bodygrpc | bodyws
+  bodies = bodyjson | bodytext | bodyxml | bodysparql | bodygraphql | bodygraphqlvars | bodyforms | body | bodygrpc | bodyws | bodymcp
   bodyforms = bodyformurlencoded | bodymultipart | bodyfile
   params = paramspath | paramsquery
 
@@ -123,6 +123,9 @@ const grammar = ohm.grammar(`Bru {
   http = get | post | put | delete | patch | options | head | connect | trace | httpcustom
   grpc = "grpc" dictionary
   ws = "ws" dictionary
+  mcp = "mcp" dictionary
+  mcpargs = "mcp:args" dictionary
+  mcpenv = "mcp:env" dictionary
   get = "get" dictionary
   post = "post" dictionary
   put = "put" dictionary
@@ -176,6 +179,7 @@ const grammar = ohm.grammar(`Bru {
   bodygraphqlvars = "body:graphql:vars" st* "{" nl* textblock tagend
   bodygrpc = "body:grpc" dictionary
   bodyws = "body:ws" dictionary
+  bodymcp = "body:mcp" dictionary
 
   bodyformurlencoded = "body:form-urlencoded" dictionary
   bodymultipart = "body:multipart-form" dictionary
@@ -344,6 +348,9 @@ const createGetNumFromRecord = (obj) => (key, { fallback } = {}) => {
 
 // Dictionary values arrive as strings; booleans may already be coerced upstream.
 const toBool = (value) => (typeof value === 'boolean' ? value : value === 'true');
+
+// A value that a plain line cannot hold exactly is written as a JSON string under `<key>_json`.
+const readExactValue = (pair, key) => (pair.name === `${key}_json` ? safeParseJson(pair.value) ?? '' : pair.value);
 
 // Parse example content using dedicated example parser
 const parseExampleContent = (content) => {
@@ -628,6 +635,26 @@ const sem = grammar.createSemantics().addAttribute('ast', {
   ws(_1, dictionary) {
     return {
       ws: mapPairListToKeyValPair(dictionary.ast)
+    };
+  },
+  mcp(_1, dictionary) {
+    return {
+      mcp: mapPairListToKeyValPair(dictionary.ast)
+    };
+  },
+  mcpargs(_1, dictionary) {
+    const pairs = mapPairListToKeyValPairs(dictionary.ast, false);
+    return {
+      mcp: {
+        args: pairs.filter(({ name }) => name === 'arg' || name === 'arg_json').map((pair) => readExactValue(pair, 'arg'))
+      }
+    };
+  },
+  mcpenv(_1, dictionary) {
+    return {
+      mcp: {
+        env: mapPairListToKeyValPairs(dictionary.ast)
+      }
     };
   },
   get(_1, dictionary) {
@@ -1287,6 +1314,29 @@ const sem = grammar.createSemantics().addAttribute('ast', {
             type: messageTypeContent,
             content: messageContent,
             selected: messageSelected
+          }
+        ]
+      }
+    };
+  },
+  bodymcp(_1, dictionary) {
+    const pairs = mapPairListToKeyValPairs(dictionary.ast, false);
+    const read = (key) => {
+      const pair = pairs.find(({ name }) => name === key || name === `${key}_json`);
+      return pair ? readExactValue(pair, key) : '';
+    };
+
+    return {
+      body: {
+        mode: 'mcp',
+        mcp: [
+          {
+            title: read('title'),
+            type: read('type'),
+            name: read('name'),
+            uri: read('uri'),
+            arguments: read('arguments'),
+            selected: read('selected') === 'true'
           }
         ]
       }

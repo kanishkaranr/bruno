@@ -10,6 +10,76 @@ import {
 import { normalizeTags } from '@usebruno/common';
 import { getOauth2AdditionalParameters } from './utils/oauth2-additional-params';
 
+const addOauth2AdditionalParameters = (auth: any, json: any) => {
+  if (!json?.auth?.oauth2?.grantType) {
+    return;
+  }
+  const additionalParameters = getOauth2AdditionalParameters(json);
+  if (Object.keys(additionalParameters || {}).length > 0) {
+    auth.oauth2.additionalParameters = additionalParameters;
+  }
+};
+
+const parseBruMcpRequest = (json: any) => {
+  const sequence = _.get(json, 'meta.seq');
+  const tags = _.get(json, 'meta.tags', []);
+  const timeout = _.get(json, 'settings.timeout');
+  const auth = { ..._.get(json, 'auth', {}), mode: _.get(json, 'mcp.auth', 'none') };
+  addOauth2AdditionalParameters(auth, json);
+
+  return {
+    type: 'mcp-request',
+    name: _.get(json, 'meta.name'),
+    seq: !_.isNaN(sequence) ? Number(sequence) : 1,
+    tags: Array.isArray(tags) ? tags : [],
+    settings: { timeout: typeof timeout === 'number' ? timeout : 30000 },
+    request: {
+      transport: _.get(json, 'mcp.transport') === 'stdio' ? 'stdio' : 'http',
+      url: _.get(json, 'mcp.url', ''),
+      headers: _.get(json, 'headers', []),
+      auth,
+      command: _.get(json, 'mcp.command', ''),
+      args: _.get(json, 'mcp.args', []),
+      cwd: _.get(json, 'mcp.cwd', ''),
+      env: _.get(json, 'mcp.env', []),
+      body: { mode: 'mcp', mcp: _.get(json, 'body.mcp', []) },
+      vars: { req: _.get(json, 'vars.req', []), res: _.get(json, 'vars.res', []) },
+      docs: _.get(json, 'docs', '')
+    }
+  };
+};
+
+const stringifyBruMcpRequest = (json: any): string => {
+  const sequence = _.get(json, 'seq');
+
+  return jsonToBruV2({
+    meta: {
+      name: _.get(json, 'name'),
+      type: 'mcp',
+      seq: !_.isNaN(sequence) ? Number(sequence) : 1,
+      tags: _.get(json, 'tags', [])
+    },
+    mcp: {
+      transport: _.get(json, 'request.transport', 'http'),
+      url: _.get(json, 'request.url'),
+      auth: _.get(json, 'request.auth.mode', 'none'),
+      command: _.get(json, 'request.command'),
+      cwd: _.get(json, 'request.cwd'),
+      args: _.get(json, 'request.args', []),
+      env: _.get(json, 'request.env', [])
+    },
+    headers: _.get(json, 'request.headers', []),
+    auth: _.get(json, 'request.auth', {}),
+    body: { mode: 'mcp', mcp: _.get(json, 'request.body.mcp', []) },
+    vars: {
+      req: _.get(json, 'request.vars.req', []),
+      res: _.get(json, 'request.vars.res', [])
+    },
+    settings: { timeout: _.get(json, 'settings.timeout', 30000) },
+    docs: _.get(json, 'request.docs', '')
+  });
+};
+
 export const parseBruRequest = (data: string | any, parsed: boolean = false): any => {
   try {
     const json = parsed ? data : bruToJsonV2(data);
@@ -26,6 +96,10 @@ export const parseBruRequest = (data: string | any, parsed: boolean = false): an
         app: { code: _.get(json, 'app.code', null) },
         request: null
       };
+    }
+
+    if (_.get(json, 'meta.type') === 'mcp') {
+      return parseBruMcpRequest(json);
     }
 
     let requestType = _.get(json, 'meta.type');
@@ -121,15 +195,7 @@ export const parseBruRequest = (data: string | any, parsed: boolean = false): an
       transformedJson.request.body.mode = _.get(json, 'http.body', 'none');
     }
 
-    // add oauth2 additional parameters if they exist
-    const hasOauth2GrantType = json?.auth?.oauth2?.grantType;
-    if (hasOauth2GrantType) {
-      const additionalParameters = getOauth2AdditionalParameters(json);
-      const hasAdditionalParameters = Object.keys(additionalParameters || {}).length > 0;
-      if (hasAdditionalParameters) {
-        transformedJson.request.auth.oauth2.additionalParameters = additionalParameters;
-      }
-    }
+    addOauth2AdditionalParameters(transformedJson.request.auth, json);
     return transformedJson;
   } catch (error) {
     console.log('parseBruRequest error', error);
@@ -153,6 +219,10 @@ export const stringifyBruRequest = (json: any): string => {
         app: { code: _.get(json, 'app.code', '') }
       };
       return jsonToBruV2(bruJson);
+    }
+
+    if (_.get(json, 'type') === 'mcp-request') {
+      return stringifyBruMcpRequest(json);
     }
 
     let type = _.get(json, 'type');
