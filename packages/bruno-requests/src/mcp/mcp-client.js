@@ -83,6 +83,11 @@ class McpClient {
       throw details;
     }
 
+    if (this.#connections.get(itemUid) !== connection) {
+      await client.close().catch(() => {});
+      throw { message: 'Connection closed' };
+    }
+
     connection.ready = true;
     client.onclose = () => this.#drop(itemUid, connection);
     this.#status(itemUid, collectionUid, 'connected');
@@ -218,10 +223,8 @@ class McpClient {
   #forget(itemUid, connection) {
     this.#connections.delete(itemUid);
     connection.pending.forEach((controller) => controller.abort(new Error('Connection closed')));
-    if (connection.ready) {
-      connection.ready = false;
-      this.#status(itemUid, connection.collectionUid, 'disconnected');
-    }
+    connection.ready = false;
+    this.#status(itemUid, connection.collectionUid, 'disconnected');
   }
 
   #drop(itemUid, connection) {

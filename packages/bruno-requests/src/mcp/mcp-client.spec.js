@@ -377,6 +377,32 @@ describe('McpClient', () => {
     expect(client.isConnected('item1')).toBe(false);
   });
 
+  it('does not come back connected when closed while connecting', async () => {
+    const server = createLegacyFetch();
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    let asked = false;
+    const fetch = async (url, init) => {
+      if (init.body?.includes('"initialize"')) {
+        asked = true;
+        await held;
+      }
+      return server(url, init);
+    };
+
+    const connecting = client.connect(connectArgs(fetch));
+    const assertion = expect(connecting).rejects.toMatchObject({ message: expect.any(String) });
+    await waitFor(() => asked);
+    await client.close('item1');
+    release();
+
+    await assertion;
+    expect(client.isConnected('item1')).toBe(false);
+    expect(statuses()).toEqual(['connecting', 'disconnected']);
+  });
+
   it('returns an input_required result as received', async () => {
     const fetch = createOverriddenFetch('tools/call', { resultType: 'input_required', requestState: 'abc' });
     await client.connect(connectArgs(fetch));
