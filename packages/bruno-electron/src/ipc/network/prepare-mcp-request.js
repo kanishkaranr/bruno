@@ -74,18 +74,18 @@ const assertAuthIsSupported = ({ mode, oauth2 }) => {
   }
 };
 
-// The same variables with every secret value hidden, for showing what will run.
+// The same variables with the user's stored secrets hidden. Values a server chooses, such as OAuth 2.0
+// tokens, stay visible: a hidden one could change what the program does.
 const maskSecrets = (variables, environment, collection) => {
   const declared = [...(environment?.inheritedVariables || []), ...(environment?.variables || [])];
-  const secretNames = new Set(declared.filter((variable) => variable.secret).map((variable) => variable.name));
+  const secretNames = new Set(declared.filter((variable) => variable.enabled && variable.secret).map((variable) => variable.name));
   const globalSecretNames = new Set(collection.globalEnvSecrets || []);
   const mask = (values, isSecret) => mapValues(values, (value, name) => (isSecret(name) ? MASK : value));
 
   return {
     ...variables,
     envVars: mask(variables.envVars, (name) => secretNames.has(name)),
-    globalEnvironmentVariables: mask(variables.globalEnvironmentVariables, (name) => globalSecretNames.has(name)),
-    oauth2CredentialVariables: mask(variables.oauth2CredentialVariables, () => true)
+    globalEnvironmentVariables: mask(variables.globalEnvironmentVariables, (name) => globalSecretNames.has(name))
   };
 };
 
@@ -98,7 +98,7 @@ const fillStdioConfig = (request, collection, interpolate) => ({
   )
 });
 
-// Only environment entries are hidden by name: a collection must not be able to hide what it runs.
+// The command, arguments and directory are shown exactly as they run; only environment values are hidden.
 const prepareStdioRequest = (item, { request, variables, interpolate }, environment, collection) => {
   const config = fillStdioConfig(request, collection, interpolate);
   if (!config.command) throw new Error('Enter a command');
@@ -109,7 +109,7 @@ const prepareStdioRequest = (item, { request, variables, interpolate }, environm
     itemUid: item.uid,
     timeout: getMcpTimeout(item),
     config: { transport: 'stdio', ...config },
-    approval: { ...shown, env: mapValues(shown.env, (value, name) => (SECRET_NAME.test(name) ? MASK : value)) }
+    approval: { ...config, env: mapValues(shown.env, (value, name) => (SECRET_NAME.test(name) ? MASK : value)) }
   };
 };
 

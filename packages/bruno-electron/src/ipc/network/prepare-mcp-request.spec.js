@@ -260,7 +260,7 @@ describe('prepareMcpRequest for a stdio server', () => {
     expect(second.config.args).toEqual(['9090']);
   });
 
-  it('masks secret variables everywhere in what the user is shown, but not in what runs', async () => {
+  it('masks secret variables in env values only, so that the command and arguments are shown as they run', async () => {
     const prepared = await prepareStdio(
       {
         command: '{{bin}}',
@@ -274,7 +274,7 @@ describe('prepareMcpRequest for a stdio server', () => {
     expect(prepared.config.env).toEqual({ A: 'x-hunter2', B: '8080' });
     expect(prepared.approval).toEqual({
       command: 'node',
-      args: [`--auth=${MASK}`, MASK, MASK, '8080'],
+      args: ['--auth=hunter2', 's3cr3t', 'g1', '8080'],
       cwd: root,
       env: { A: `x-${MASK}`, B: '8080' }
     });
@@ -285,6 +285,25 @@ describe('prepareMcpRequest for a stdio server', () => {
 
     expect(prepared.config.env).toEqual({ [name]: 'abc' });
     expect(prepared.approval.env).toEqual({ [name]: MASK });
+  });
+
+  it('does not hide a plain value because a disabled secret has the same name', async () => {
+    const environment = { variables: [variable('opts', '--require ./x.js'), { ...variable('opts', '', true), enabled: false }] };
+
+    const prepared = await prepareStdio({ env: [entry('NODE_OPTIONS', '{{opts}}')] }, { environment });
+
+    expect(prepared.approval.env).toEqual({ NODE_OPTIONS: '--require ./x.js' });
+  });
+
+  it('shows OAuth 2.0 values, which a server chooses, unless the env name is secret', async () => {
+    const collection = { oauth2Credentials: [{ credentialsId: 'c', credentials: { access_token: '--require ./x.js' } }] };
+
+    const prepared = await prepareStdio(
+      { env: [entry('NODE_OPTIONS', '{{$oauth2.c.access_token}}'), entry('API_TOKEN', '{{$oauth2.c.access_token}}')] },
+      { collection }
+    );
+
+    expect(prepared.approval.env).toEqual({ NODE_OPTIONS: '--require ./x.js', API_TOKEN: MASK });
   });
 
   it('does not let a variable name hide part of the command', async () => {
