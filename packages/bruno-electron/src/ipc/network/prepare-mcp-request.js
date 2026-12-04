@@ -4,6 +4,7 @@ const interpolateVars = require('./interpolate-vars');
 const { interpolateString } = require('./interpolate-string');
 const { applyConnectionAuth } = require('./apply-connection-auth');
 const { createMcpFetch } = require('./mcp-fetch');
+const resolveCommand = require('./resolve-command');
 const { getProcessEnvVars } = require('../../store/process-env');
 const { waitForShellEnv } = require('../../store/shell-env-state');
 const {
@@ -98,17 +99,22 @@ const fillStdioConfig = (request, collection, interpolate) => ({
   )
 });
 
-// The command, arguments and directory are shown exactly as they run; only environment values are hidden.
+// cmd.exe looks in the working directory first for the programs a server starts, unless told not to.
+const withoutCwdLookup = (env) =>
+  (process.platform === 'win32' ? { NoDefaultCurrentDirectoryInExePath: '1', ...env } : env);
+
+// The program, arguments and directory are shown exactly as they run; only environment values are hidden.
 const prepareStdioRequest = (item, { request, variables, interpolate }, environment, collection) => {
-  const config = fillStdioConfig(request, collection, interpolate);
-  if (!config.command) throw new Error('Enter a command');
+  const filled = fillStdioConfig(request, collection, interpolate);
+  if (!filled.command) throw new Error('Enter a command');
+  const config = { ...filled, command: resolveCommand(filled.command, { cwd: filled.cwd, env: filled.env }) };
 
   const shown = fillStdioConfig(request, collection, interpolatorFor(maskSecrets(variables, environment, collection), collection));
 
   return {
     itemUid: item.uid,
     timeout: getMcpTimeout(item),
-    config: { transport: 'stdio', ...config },
+    config: { transport: 'stdio', ...config, env: withoutCwdLookup(config.env) },
     approval: { ...config, env: mapValues(shown.env, (value, name) => (SECRET_NAME.test(name) ? MASK : value)) }
   };
 };

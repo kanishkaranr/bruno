@@ -7,9 +7,11 @@ jest.mock('../../utils/oauth2', () => ({
 }));
 jest.mock('./cert-utils', () => ({ getCertsAndProxyConfig: jest.fn(async () => ({})) }));
 jest.mock('../../store/shell-env-state', () => ({ waitForShellEnv: jest.fn(async () => {}) }));
+jest.mock('./resolve-command', () => jest.fn((command) => command));
 
 const path = require('node:path');
 const { createMcpFetch } = require('./mcp-fetch');
+const resolveCommand = require('./resolve-command');
 const { waitForShellEnv } = require('../../store/shell-env-state');
 const oauth2 = require('../../utils/oauth2');
 const { prepareMcpRequest, createMcpInterpolator } = require('./prepare-mcp-request');
@@ -312,5 +314,28 @@ describe('prepareMcpRequest for a stdio server', () => {
     const prepared = await prepareStdio({ command: '{{token_command}}', args: ['{{token_command}}'] }, { environment });
 
     expect(prepared.approval).toMatchObject({ command: 'curl', args: ['curl'] });
+  });
+
+  it('shows and runs the program found for the command, looked up with the server environment', async () => {
+    resolveCommand.mockReturnValueOnce('/usr/bin/npx');
+
+    const prepared = await prepareStdio({ command: 'npx', env: [entry('PATH', '/usr/bin')] });
+
+    expect(resolveCommand).toHaveBeenCalledWith('npx', { cwd: root, env: expect.objectContaining({ PATH: '/usr/bin' }) });
+    expect(prepared.config.command).toBe('/usr/bin/npx');
+    expect(prepared.approval.command).toBe('/usr/bin/npx');
+  });
+
+  it('stops Windows from looking in the working directory for programs the server starts', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const prepared = await prepareStdio({});
+
+      expect(prepared.config.env).toEqual({ NoDefaultCurrentDirectoryInExePath: '1' });
+      expect(prepared.approval.env).toEqual({});
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
   });
 });
