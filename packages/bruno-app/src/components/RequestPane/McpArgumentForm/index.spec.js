@@ -232,9 +232,18 @@ describe('McpArgumentForm', () => {
     expect(screen.getByTestId('code-editor').dataset).toMatchObject({ collection: 'col1', item: 'item1' });
   });
 
-  it('says so when a tool takes no arguments', () => {
+  it('says so when there are no arguments', () => {
     renderForm(object({}));
 
-    expect(screen.getByText('This tool takes no arguments')).toBeInTheDocument();
+    expect(screen.getByText('No arguments to fill in')).toBeInTheDocument();
+  });
+
+  it('shows a form built by the caller, for what has no schema', () => {
+    const model = { path: [], label: '', kind: 'object', required: true, children: [{ path: ['id'], label: 'id', kind: 'string', required: false }] };
+    const onChange = renderForm(undefined, '', { model });
+
+    type('id', '7');
+
+    expect(JSON.parse(lastValue(onChange))).toEqual({ id: '7' });
   });
 });

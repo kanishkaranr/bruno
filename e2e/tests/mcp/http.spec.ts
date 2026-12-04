@@ -202,4 +202,81 @@ test.describe('MCP requests over HTTP', () => {
       await closeElectronApp(app);
     }
   });
+
+  test('reads resources and gets prompts, and keeps their saved calls across a restart', async ({ launchElectronApp, createTmpDir }) => {
+    test.slow();
+    const userDataPath = path.join(await createTmpDir('mcp-resources-userdata'), 'userdata');
+    let app = await launchElectronApp({ userDataPath });
+
+    try {
+      let page = await waitForReadyPage(app);
+      let { mcp } = buildCommonLocators(page);
+
+      const saveAs = async (title: string) => {
+        await mcp.saveCallButton().click();
+        await mcp.callTitleInput().fill(title);
+        await mcp.callTitleInput().press('Enter');
+        await expect(mcp.savedCall(title)).toBeVisible();
+      };
+
+      await createCollection(page, 'mcp-resources', await createTmpDir('mcp-resources'));
+      await createRequest(page, 'Notes server', 'mcp-resources', { requestType: 'mcp' });
+      await openRequest(page, 'mcp-resources', 'Notes server', { persist: true });
+      await connectMcpServerAt(page, server.url);
+
+      await test.step('Read a resource', async () => {
+        await mcp.resource('notes://one').click();
+        await mcp.sendButton().click();
+
+        await expect(mcp.result()).toContainText('contents of notes://one');
+        await saveAs('first note');
+      });
+
+      await test.step('Fill a resource template and read what it points at', async () => {
+        await mcp.resourceTemplate('notes://by-id/{id}').click();
+        await mcp.field('id').fill('a b');
+        await expect(mcp.expandedUri()).toHaveText('notes://by-id/a%20b');
+        await mcp.sendButton().click();
+
+        await expect(mcp.result()).toContainText('contents of notes://by-id/a%20b');
+        await saveAs('note by id');
+      });
+
+      await test.step('Fill the arguments of a prompt and get it', async () => {
+        await mcp.prompt('greet').click();
+        await mcp.field('name').fill('Ann');
+        await mcp.sendButton().click();
+
+        await expect(mcp.result()).toContainText('Say hello to Ann');
+        await saveAs('hello Ann');
+        await page.getByTestId('save-request-button').click();
+        await expect(page.getByTestId('save-request-button')).toBeDisabled();
+      });
+
+      await closeElectronApp(app);
+      app = await launchElectronApp({ userDataPath });
+      page = await waitForReadyPage(app);
+      ({ mcp } = buildCommonLocators(page));
+
+      await test.step('Send the saved calls again', async () => {
+        await openRequest(page, 'mcp-resources', 'Notes server', { persist: true });
+        await connectMcpServerAt(page);
+
+        await mcp.savedCall('first note').click();
+        await mcp.sendButton().click();
+        await expect(mcp.result()).toContainText('contents of notes://one');
+
+        await mcp.savedCall('note by id').click();
+        await mcp.sendButton().click();
+        await expect(mcp.result()).toContainText('contents of notes://by-id/a%20b');
+
+        await mcp.savedCall('hello Ann').click();
+        await expect(mcp.field('name')).toHaveValue('Ann');
+        await mcp.sendButton().click();
+        await expect(mcp.result()).toContainText('Say hello to Ann');
+      });
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
 });

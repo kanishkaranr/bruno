@@ -1,4 +1,4 @@
-import { addCall, getMcpTarget, getSavedCalls, renameCall, selectCall, setCallArguments } from './index';
+import { addCall, getMcpTarget, getSavedCalls, renameCall, selectCall, setCallArguments, setCallUri } from './index';
 
 // The nanoid stub used by Jest has no `customAlphabet`.
 jest.mock('utils/common', () => ({ uuid: () => 'new'.padStart(21, 'u') }));
@@ -19,8 +19,9 @@ describe('saved calls', () => {
     expect(getSavedCalls(item).map(({ uid }) => uid)).toEqual(['b']);
   });
 
-  it('adds a tool call as the selected one', () => {
-    const { calls, uid } = addCall([call('a', { selected: true })], { title: 'hello', name: 'echo', arguments: '{"n": {{n}}}' });
+  it('adds a call as the selected one', () => {
+    const added = { title: 'hello', type: 'tool', name: 'echo', arguments: '{"n": {{n}}}' };
+    const { calls, uid } = addCall([call('a', { selected: true })], added);
 
     expect(calls).toEqual([
       call('a'),
@@ -35,6 +36,7 @@ describe('saved calls', () => {
     expect(renameCall(calls, 'b', 'Second')[1].title).toBe('Second');
     expect(setCallArguments(calls, 'b', '{"x":1}')[1].arguments).toBe('{"x":1}');
     expect(setCallArguments(calls, 'b', '{"x":1}')[0]).toBe(calls[0]);
+    expect(setCallUri(calls, 'b', 'notes://two')[1].uri).toBe('notes://two');
   });
 });
 
@@ -72,5 +74,73 @@ describe('getMcpTarget', () => {
     expect(getMcpTarget(item, undefined).key).toBe('call:a');
     expect(getMcpTarget(item, connection({ target: { callUid: 'gone' } })).key).toBe('call:a');
     expect(getMcpTarget(item, connection({ target: { toolName: 'echo' } })).key).toBe('tool:echo');
+  });
+});
+
+describe('getMcpTarget for resources and prompts', () => {
+  const note = { uri: 'notes://one', name: 'First note' };
+  const template = { uriTemplate: 'notes://{id}', name: 'Note by id' };
+  const unsupported = { uriTemplate: 'notes://{#id}', name: 'Fragment' };
+  const greet = { name: 'greet', arguments: [{ name: 'name', required: true }] };
+  const lists = { tools: [], resources: [note], resourceTemplates: [template, unsupported], prompts: [greet] };
+  const targetOf = (target, drafts = {}) => getMcpTarget(itemWith([]), { target, drafts, lists });
+
+  it('reads a picked resource, or the address typed over it', () => {
+    expect(targetOf({ resourceUri: 'notes://one' })).toEqual({
+      key: 'resource:notes://one',
+      resource: note,
+      call: { type: 'resource', uri: 'notes://one' }
+    });
+    expect(targetOf({ resourceUri: 'notes://one' }, { 'resource:notes://one': 'notes://{{id}}' }).call.uri).toBe('notes://{{id}}');
+  });
+
+  it.each([
+    [undefined, 'notes://'],
+    ['{"id": "a b"}', 'notes://a%20b'],
+    ['{"id": 7}', 'notes://7'],
+    ['{"id": "{{noteId}}"}', 'notes://{{noteId}}'],
+    ['{"id": {{noteId}}}', 'notes://{{noteId}}'],
+    ['{"id":', 'notes://{id}']
+  ])('expands a template filled with %j to %s', (draft, uri) => {
+    const picked = targetOf({ templateUri: 'notes://{id}' }, draft === undefined ? {} : { 'template:notes://{id}': draft });
+
+    expect(picked.key).toBe('template:notes://{id}');
+    expect(picked.template.names).toEqual(['id']);
+    expect(picked.call).toEqual({ type: 'resource', uri });
+    expect(picked.values).toBe(draft ?? '');
+  });
+
+  it('lets the address of a template it cannot expand be edited', () => {
+    const picked = targetOf({ templateUri: 'notes://{#id}' });
+
+    expect(picked.template).toBeUndefined();
+    expect(picked.call).toEqual({ type: 'resource', uri: 'notes://{#id}' });
+    expect(targetOf({ templateUri: 'notes://{#id}' }, { 'template:notes://{#id}': 'notes://#5' }).call.uri).toBe('notes://#5');
+  });
+
+  it('gets a picked prompt with what was typed', () => {
+    expect(targetOf({ promptName: 'greet' })).toEqual({
+      key: 'prompt:greet',
+      prompt: greet,
+      call: { type: 'prompt', name: 'greet', arguments: '' }
+    });
+    expect(targetOf({ promptName: 'greet' }, { 'prompt:greet': '{"name":"Ann"}' }).call.arguments).toBe('{"name":"Ann"}');
+  });
+
+  it('opens saved resource and prompt calls, with what the server says about them', () => {
+    const calls = [
+      call('r', { type: 'resource', name: '', uri: 'notes://one', arguments: '' }),
+      call('p', { type: 'prompt', name: 'greet', arguments: '{"name":"Ann"}', selected: true })
+    ];
+
+    expect(getMcpTarget(itemWith(calls), { target: { callUid: 'r' }, lists })).toMatchObject({
+      key: 'call:r',
+      resource: note,
+      call: { type: 'resource', uri: 'notes://one' }
+    });
+    expect(getMcpTarget(itemWith(calls), undefined)).toMatchObject({
+      key: 'call:p',
+      call: { type: 'prompt', name: 'greet', arguments: '{"name":"Ann"}' }
+    });
   });
 });

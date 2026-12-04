@@ -84,7 +84,7 @@ describe('McpCatalog', () => {
     unmount();
 
     renderCatalog();
-    expect(screen.getByText('Connect to see the tools')).toBeInTheDocument();
+    expect(screen.getByText('Connect to see what can be called')).toBeInTheDocument();
   });
 
   it('opens a saved call, marking it as the one to open next time', () => {
@@ -113,6 +113,51 @@ describe('McpCatalog', () => {
     fireEvent.click(screen.getByTestId('mcp-call-delete'));
 
     expect(dispatched().at(-1)).toMatchObject({ type: 'body', content: [] });
+  });
+
+  const offering = {
+    tools: [],
+    resources: [{ uri: 'notes://one', name: 'First note' }],
+    resourceTemplates: [{ uriTemplate: 'notes://{id}', name: 'Note by id' }],
+    prompts: [{ name: 'greet', description: 'Say hello' }]
+  };
+
+  it.each([
+    ['mcp-resource-notes://one', { resourceUri: 'notes://one' }],
+    ['mcp-template-notes://{id}', { templateUri: 'notes://{id}' }],
+    ['mcp-prompt-greet', { promptName: 'greet' }]
+  ])('lists and picks %s', (testId, target) => {
+    mockConnection = connected({ lists: offering });
+    renderCatalog();
+
+    expect(screen.getByText('Resources (2)')).toBeInTheDocument();
+    expect(screen.getByText('Prompts (1)')).toBeInTheDocument();
+    expect(screen.queryByText(/^Tools/)).toBeNull();
+
+    fireEvent.click(screen.getByTestId(testId));
+
+    expect(dispatched()).toEqual([{ type: 'target', itemUid: 'item1', target }]);
+  });
+
+  it('shows saved resource and prompt calls while disconnected, and opens them', () => {
+    mockConnection = undefined;
+    renderCatalog(itemWith([
+      call('r', 'read first', { type: 'resource', name: '', uri: 'notes://one' }),
+      call('p', 'hello Ann', { type: 'prompt', name: 'greet' })
+    ]));
+
+    expect(screen.getByText('Resources')).toBeInTheDocument();
+    expect(screen.getByText('Prompts')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('read first'));
+
+    expect(dispatched()[0]).toEqual({ type: 'target', itemUid: 'item1', target: { callUid: 'r' } });
+  });
+
+  it('says so when the server offers nothing', () => {
+    mockConnection = connected({ lists: { tools: [], resources: [], resourceTemplates: [], prompts: [] } });
+    renderCatalog();
+
+    expect(screen.getByText('The server lists no tools, resources or prompts')).toBeInTheDocument();
   });
 
   it('shows which lists failed', () => {

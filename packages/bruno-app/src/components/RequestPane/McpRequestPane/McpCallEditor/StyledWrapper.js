@@ -35,6 +35,18 @@ const StyledWrapper = styled.div`
     margin-bottom: 0.75rem;
     white-space: pre-wrap;
   }
+
+  .uri {
+    padding: 0.25rem 0.5rem;
+    border: solid 1px ${(props) => props.theme.input.border};
+    border-radius: ${(props) => props.theme.border.radius.sm};
+    background-color: ${(props) => props.theme.input.bg};
+  }
+
+  .expanded {
+    margin-top: 0.75rem;
+    word-break: break-all;
+  }
 `;
 
 export default StyledWrapper;

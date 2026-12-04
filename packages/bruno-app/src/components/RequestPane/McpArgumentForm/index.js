@@ -14,8 +14,9 @@ const VIEWS = [
  * Edits arguments stored as JSON text, as a form built from `schema` or as the text itself.
  * Give it a `key` per tool or saved call: the chosen view belongs to what is being edited.
  */
-const McpArgumentForm = ({ schema, value, onChange, collection, item }) => {
-  const model = useMemo(() => buildFormModel(schema), [schema]);
+// `model` replaces the one built from `schema`, for arguments that have no schema.
+const McpArgumentForm = ({ schema, model: givenModel, value, onChange, collection, item }) => {
+  const model = useMemo(() => givenModel ?? buildFormModel(schema), [givenModel, schema]);
   const [preferredView, setPreferredView] = useState('form');
   const [formText, setFormText] = useState(null);
   const variables = useMemo(() => ({ collection, item }), [collection, item]);
@@ -23,7 +24,7 @@ const McpArgumentForm = ({ schema, value, onChange, collection, item }) => {
   const parsed = parseArguments(value);
   const checkFit = () => {
     if (!parsed.ok) return { ok: false, reason: `Not valid JSON: ${parsed.reason}` };
-    if (!schema) return { ok: false, reason: 'The schema is not available, so arguments are edited as JSON' };
+    if (!schema && !givenModel) return { ok: false, reason: 'The schema is not available, so arguments are edited as JSON' };
     // What the form itself wrote stays editable there, even while a field holds unfinished input.
     return value === formText ? { ok: true } : canShowAsForm(model, parsed.value);
   };
@@ -55,7 +56,7 @@ const McpArgumentForm = ({ schema, value, onChange, collection, item }) => {
 
         {view === 'json' && <McpJsonEditor value={value} onEdit={changeFromEditor} />}
 
-        {view === 'form' && model.children.length === 0 && <p className="empty">This tool takes no arguments</p>}
+        {view === 'form' && model.children.length === 0 && <p className="empty">No arguments to fill in</p>}
         {view === 'form'
           && model.children.map((child) => (
             <McpField

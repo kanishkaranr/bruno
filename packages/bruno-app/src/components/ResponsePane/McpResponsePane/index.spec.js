@@ -176,4 +176,36 @@ describe('McpResponsePane', () => {
 
     expect(screen.getByTestId('mcp-logs').textContent).toBe('starting\nready\n');
   });
+
+  it('shows the contents of a resource', () => {
+    mockConnection = answered({
+      contents: [
+        { uri: 'notes://one', mimeType: 'text/plain', text: 'Buy milk' },
+        { uri: 'notes://pic', mimeType: 'image/png', blob: 'aGk=' },
+        { uri: 'notes://zip', mimeType: 'application/zip', blob: 'aGk=' }
+      ]
+    });
+    renderPane();
+
+    expect(result()).toHaveTextContent('notes://one');
+    expect(result()).toHaveTextContent('Buy milk');
+    expect(result().querySelector('img').getAttribute('src')).toBe('data:image/png;base64,aGk=');
+    expect(result()).toHaveTextContent('Binary content (application/zip)');
+    expect(screen.getByTestId('mcp-result-raw')).toBeInTheDocument();
+  });
+
+  it('shows the messages of a prompt with who says them', () => {
+    mockConnection = answered({
+      description: 'A greeting',
+      messages: [
+        { role: 'user', content: { type: 'text', text: 'Say hello to Ann' } },
+        { role: 'assistant', content: { type: 'resource', resource: { uri: 'notes://one', text: 'Buy milk' } } }
+      ]
+    });
+    renderPane();
+
+    expect(result()).toHaveTextContent('A greeting');
+    expect(result()).toHaveTextContent('userSay hello to Ann');
+    expect(result()).toHaveTextContent('assistantnotes://oneBuy milk');
+  });
 });

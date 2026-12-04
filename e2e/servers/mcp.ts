@@ -12,9 +12,29 @@ const tools = [
   { name: 'fail', description: 'Always fails', inputSchema: { type: 'object', properties: {} } }
 ];
 
+const resources = [{ uri: 'notes://one', name: 'First note' }];
+const resourceTemplates = [{ uriTemplate: 'notes://by-id/{id}', name: 'Note by id' }];
+const prompts = [{ name: 'greet', description: 'Say hello', arguments: [{ name: 'name', required: true }] }];
+
+const results: Record<string, (params: any) => object> = {
+  'tools/list': () => ({ tools }),
+  'resources/list': () => ({ resources }),
+  'resources/templates/list': () => ({ resourceTemplates }),
+  'resources/read': ({ uri }) => ({ contents: [{ uri, mimeType: 'text/plain', text: `contents of ${uri}` }] }),
+  'prompts/list': () => ({ prompts }),
+  'prompts/get': ({ arguments: args }) => ({
+    messages: [{ role: 'user', content: { type: 'text', text: `Say hello to ${args.name}` } }]
+  })
+};
+
 const reply = (message: any) => {
-  if (message.method === 'tools/list') {
-    return { jsonrpc: '2.0', id: message.id, result: { tools } };
+  if (results[message.method]) {
+    return { jsonrpc: '2.0', id: message.id, result: results[message.method](message.params) };
+  }
+  if (message.method === 'initialize') {
+    const answer = handleMessage(message);
+    answer.result.capabilities = { tools: {}, resources: {}, prompts: {} };
+    return answer;
   }
   if (message.method === 'tools/call' && message.params.name === 'fail') {
     return { jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'nope' }], isError: true } };
@@ -22,7 +42,7 @@ const reply = (message: any) => {
   return handleMessage(message);
 };
 
-/** A pre-2026 MCP server over Streamable HTTP, with the tools `echo` and `fail`. */
+/** A pre-2026 MCP server over Streamable HTTP, with a couple of tools, resources and prompts. */
 export const startMcpServer = async () => {
   const methods: string[] = [];
   const server = http.createServer((req, res) => {

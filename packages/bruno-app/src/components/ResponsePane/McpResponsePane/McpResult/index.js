@@ -4,8 +4,26 @@ import McpErrorDetails from '../McpErrorDetails';
 const MAX_RESULT_BYTES = 1048576;
 const PREVIEW_CHARS = 100000;
 
+// What a resource holds: text, or base64 data.
+const renderContents = (contents, index) => {
+  const { uri, mimeType, text, blob } = contents || {};
+  const renderData = () => {
+    if (text !== undefined) return <pre>{text}</pre>;
+    if (mimeType?.startsWith('image/')) return <img src={`data:${mimeType};base64,${blob}`} alt="Returned by the server" />;
+    return <p className="muted">Binary content ({mimeType || 'unknown type'}). Switch to Raw to see it.</p>;
+  };
+
+  return (
+    <div key={index}>
+      <p className="muted">{uri}</p>
+      {renderData()}
+    </div>
+  );
+};
+
 const renderBlock = (block, index) => {
   if (block?.type === 'text') return <pre key={index}>{block.text}</pre>;
+  if (block?.type === 'resource') return renderContents(block.resource, index);
 
   const source = `data:${block?.mimeType};base64,${block?.data}`;
   if (block?.type === 'image') return <img key={index} src={source} alt="Returned by the server" />;
@@ -27,9 +45,12 @@ const McpResult = ({ response }) => {
   if (error) return <McpErrorDetails error={error} />;
 
   const content = Array.isArray(result?.content) ? result.content : [];
+  const contents = Array.isArray(result?.contents) ? result.contents : [];
+  const messages = Array.isArray(result?.messages) ? result.messages : [];
+  const hasParts = content.length > 0 || contents.length > 0 || messages.length > 0;
   const isInputRequired = result?.resultType === 'input_required';
   const isTooLarge = bytes > MAX_RESULT_BYTES;
-  const canFormat = !isInputRequired && !isTooLarge && (content.length > 0 || result?.structuredContent !== undefined);
+  const canFormat = !isInputRequired && !isTooLarge && (hasParts || result?.structuredContent !== undefined);
 
   return (
     <div data-testid="mcp-result">
@@ -62,7 +83,15 @@ const McpResult = ({ response }) => {
 
       {canFormat && !isRaw ? (
         <>
+          {messages.length > 0 && result.description && <p className="muted">{result.description}</p>}
           {content.map(renderBlock)}
+          {contents.map(renderContents)}
+          {messages.map((message, index) => (
+            <div key={index}>
+              <h4>{message?.role}</h4>
+              {renderBlock(message?.content, 0)}
+            </div>
+          ))}
           {result.structuredContent !== undefined && (
             <>
               <h4>Structured content</h4>
