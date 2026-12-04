@@ -98,6 +98,49 @@ describe('mcp-event-handlers', () => {
     expect(result).toEqual({ success: true, result: 'tool', durationMs: 1 });
   });
 
+  describe('variables the server names', () => {
+    const lists = {
+      resources: [{ uri: 'notes://{{id}}/{{process.env.KEY}}', description: 'Uses {{user}}' }],
+      resourceTemplates: [{ uriTemplate: 'notes://{{region}}/{name}' }],
+      tools: [{
+        name: 'echo',
+        inputSchema: {
+          type: 'object',
+          properties: { '{{key}}': { type: 'string' }, 'description': { enum: ['{{choice}}'] } }
+        }
+      }],
+      prompts: [{ name: 'greet', arguments: [{ name: '{{argument}}' }] }]
+    };
+
+    beforeEach(() => {
+      client.list.mockResolvedValue(lists);
+      createMcpInterpolator.mockReturnValue((text) => text.replace(/\{\{[^}]+\}\}/g, 'FILLED'));
+    });
+
+    it('does not fill them, so a server cannot ask for a value', async () => {
+      await invoke('renderer:mcp:connect', { item, collection });
+
+      await call({ type: 'resource', uri: 'notes://{{id}}/{{process.env.KEY}}' });
+      await call({ type: 'resource', uri: 'notes://{{region}}/{{mine}}' });
+      await call({ type: 'tool', name: 'echo', arguments: '{"{{key}}": "{{choice}}", "b": "{{argument}}", "c": "{{user}}"}' });
+
+      expect(client.readResource.mock.calls.map(([, params]) => params.uri)).toEqual([
+        'notes://{{id}}/{{process.env.KEY}}',
+        'notes://{{region}}/FILLED'
+      ]);
+      // A description is never sent, so naming a variable there does not stop the user from using it.
+      expect(client.callTool.mock.calls[0][1].arguments).toEqual({ '{{key}}': '{{choice}}', 'b': '{{argument}}', 'c': 'FILLED' });
+    });
+
+    it('remembers those of refreshed lists too', async () => {
+      await invoke('renderer:mcp:refresh', { itemUid: 'item1' });
+
+      await call({ type: 'resource', uri: 'notes://{{process.env.KEY}}' });
+
+      expect(client.readResource).toHaveBeenCalledWith('item1', { uri: 'notes://{{process.env.KEY}}' }, expect.anything());
+    });
+  });
+
   it('reads a resource at its filled address', async () => {
     await call({ type: 'resource', uri: 'notes://{{id}}' });
 

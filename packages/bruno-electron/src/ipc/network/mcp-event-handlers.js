@@ -2,12 +2,22 @@ const { ipcMain, app } = require('electron');
 const { McpClient, toMcpError } = require('@usebruno/requests');
 const { prepareMcpRequest, createMcpInterpolator, getMcpTimeout } = require('./prepare-mcp-request');
 const interpolateMcpArguments = require('./interpolate-mcp-arguments');
+const { findServerVariables, keepAsWritten } = require('./mcp-server-variables');
 const { hashStdioConfig, McpApprovalStore } = require('../../store/mcp-approvals');
 
 let mcpClient;
 let approvals;
 // Hashes the user has been asked about and not yet answered, by collection path.
 const awaitingApproval = new Map();
+// Variables each server has named, by item. Kept after disconnecting: saved calls may hold them.
+const serverVariables = new Map();
+
+const listServer = async (itemUid) => {
+  const lists = await mcpClient.list(itemUid);
+  const known = serverVariables.get(itemUid) || new Set();
+  serverVariables.set(itemUid, new Set([...known, ...findServerVariables(lists)]));
+  return lists;
+};
 
 // The renderer gets failures as results, so that the server's details survive IPC.
 const toResult = async (run) => {
@@ -46,7 +56,7 @@ const connectMcp = (sendEvent) => (event, { item, collection, environment, runti
   }
 
   const session = await mcpClient.connect({ itemUid, collectionUid: collection.uid, config, timeout });
-  return { session, lists: await mcpClient.list(itemUid) };
+  return { session, lists: await listServer(itemUid) };
 });
 
 const approveMcp = (event, { collectionPath, hash }) => toResult(async () => {
@@ -54,12 +64,15 @@ const approveMcp = (event, { collectionPath, hash }) => toResult(async () => {
   approvals.approve(collectionPath, hash);
 });
 
-const refreshMcp = (event, { itemUid }) => toResult(async () => ({ lists: await mcpClient.list(itemUid) }));
+const refreshMcp = (event, { itemUid }) => toResult(async () => ({ lists: await listServer(itemUid) }));
 
 const callMcp = (event, { item, collection, environment, runtimeVariables, call, callId }) => toResult(async () => {
   if (!mcpClient.isConnected(item.uid)) throw new Error('Not connected');
 
-  const interpolate = createMcpInterpolator(item, collection, environment, runtimeVariables);
+  const interpolate = keepAsWritten(
+    createMcpInterpolator(item, collection, environment, runtimeVariables),
+    serverVariables.get(item.uid)
+  );
   const options = { callId, timeout: getMcpTimeout(item) };
 
   if (call.type === 'resource') {
@@ -95,6 +108,7 @@ const registerMcpEventHandlers = (window) => {
   mcpClient = new McpClient(sendEvent);
   approvals = new McpApprovalStore();
   awaitingApproval.clear();
+  serverVariables.clear();
 
   ipcMain.handle('renderer:mcp:connect', connectMcp(sendEvent));
   ipcMain.handle('renderer:mcp:approve', approveMcp);
