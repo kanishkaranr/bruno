@@ -1,7 +1,8 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { itemSchema } from '@usebruno/schema';
-import collectionsReducer, { updateMcpConfig, updateRequestBody } from './index';
+import collectionsReducer, { collectionChangeFileEvent, updateMcpConfig, updateRequestBody } from './index';
 import { newMcpRequest } from './actions';
+import { areItemsTheSameExceptSeqUpdate } from 'utils/collections';
 
 // The nanoid stub used by Jest has no `customAlphabet`.
 jest.mock('utils/common', () => {
@@ -44,6 +45,52 @@ describe('MCP item editing', () => {
     const state = collectionsReducer(stateWithItem(), updateRequestBody({ ...ids, content: calls }));
 
     expect(itemIn(state).draft.request.body.mcp).toEqual(calls);
+  });
+});
+
+describe('reading the file back', () => {
+  it('keeps the uids of saved calls, so the selection and responses stay with them', () => {
+    const state = stateWithItem();
+    state.collections[0].items[0].request.body.mcp = [{ uid: 'before', title: 'Echo', type: 'tool', name: 'echo' }];
+    const data = savedItem();
+    data.request.body.mcp = [{ uid: 'after', title: 'Renamed', type: 'tool', name: 'echo' }];
+
+    const next = collectionsReducer(state, collectionChangeFileEvent({
+      file: { meta: { collectionUid: 'col1', name: 'Server.yml', pathname: '/c/Server.yml' }, data }
+    }));
+
+    expect(itemIn(next).request.body.mcp).toEqual([{ uid: 'before', title: 'Renamed', type: 'tool', name: 'echo' }]);
+  });
+});
+
+describe('reading back a save that added a call', () => {
+  it('keeps the uid the call had in the draft', () => {
+    const state = stateWithItem();
+    const added = { uid: 'added', title: 'New', type: 'tool', name: 'echo' };
+    const edited = collectionsReducer(state, updateRequestBody({ ...ids, content: [added] }));
+    const data = savedItem();
+    data.request.body.mcp = [{ ...added, uid: 'reread' }];
+
+    const next = collectionsReducer(edited, collectionChangeFileEvent({
+      file: { meta: { collectionUid: 'col1', name: 'Server.yml', pathname: '/c/Server.yml' }, data }
+    }));
+
+    expect(itemIn(next).request.body.mcp[0].uid).toBe('added');
+    expect(itemIn(next).draft).toBeNull();
+  });
+});
+
+describe('areItemsTheSameExceptSeqUpdate for MCP', () => {
+  const withEntries = (uid) => {
+    const item = savedItem();
+    item.request.body.mcp = [{ uid, title: 'Echo', type: 'tool', name: 'echo' }];
+    item.request.env = [{ uid, name: 'A', value: '1', enabled: true }];
+    item.request.vars = { req: [{ uid, name: 'n', value: '1', enabled: true }], res: [] };
+    return item;
+  };
+
+  it('ignores the uids a re-read gives calls, env entries and variables', () => {
+    expect(areItemsTheSameExceptSeqUpdate(withEntries('one'), withEntries('two'))).toBe(true);
   });
 });
 

@@ -3,8 +3,14 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import { ThemeProvider } from 'providers/Theme';
 import McpArgumentForm from './index';
 
-jest.mock('components/CodeEditor', () => ({ value, onEdit }) => (
-  <textarea data-testid="code-editor" value={value} onChange={(event) => onEdit(event.target.value)} />
+jest.mock('components/CodeEditor', () => ({ value, onEdit, collection, item }) => (
+  <textarea
+    data-testid="code-editor"
+    data-collection={collection?.uid}
+    data-item={item?.uid}
+    value={value}
+    onChange={(event) => onEdit(event.target.value)}
+  />
 ));
 
 jest.mock('react-redux', () => ({
@@ -13,12 +19,13 @@ jest.mock('react-redux', () => ({
 
 const object = (properties, required) => ({ type: 'object', properties, required });
 
-const renderForm = (schema, initialValue = '') => {
+const renderForm = (schema, initialValue = '', props = {}) => {
   const onChange = jest.fn();
   const Controlled = () => {
     const [value, setValue] = useState(initialValue);
     return (
       <McpArgumentForm
+        {...props}
         schema={schema}
         value={value}
         onChange={(next) => {
@@ -207,6 +214,22 @@ describe('McpArgumentForm', () => {
     fireEvent.change(within(field('list.0')).getByTestId('code-editor'), { target: { value: '' } });
 
     expect(within(field('list.0')).getByTestId('code-editor').value).toBe('');
+  });
+
+  it('edits as JSON, and says why, when the schema is not known', () => {
+    renderForm(undefined, '{"id": 1}');
+
+    expect(screen.getByTestId('code-editor').value).toBe('{"id": 1}');
+    expect(screen.getByRole('status')).toHaveTextContent('The schema is not available, so arguments are edited as JSON');
+  });
+
+  it.each([
+    ['the JSON view', undefined],
+    ['a JSON box', object({ filter: {} })]
+  ])('gives %s the collection and item its variables come from', (_, schema) => {
+    renderForm(schema, '', { collection: { uid: 'col1' }, item: { uid: 'item1' } });
+
+    expect(screen.getByTestId('code-editor').dataset).toMatchObject({ collection: 'col1', item: 'item1' });
   });
 
   it('says so when a tool takes no arguments', () => {

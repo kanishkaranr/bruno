@@ -1189,6 +1189,12 @@ export const deleteUidsInItem = (item) => {
   file.forEach((param) => delete param.uid);
   assertions.forEach((assertion) => delete assertion.uid);
 
+  if (item.type === 'mcp-request') {
+    ['request.body.mcp', 'request.env', 'request.vars.req'].forEach((path) => {
+      get(item, path, []).forEach((entry) => delete entry.uid);
+    });
+  }
+
   return item;
 };
 

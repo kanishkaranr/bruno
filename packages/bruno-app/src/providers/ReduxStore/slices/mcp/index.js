@@ -3,15 +3,22 @@ import cloneDeep from 'lodash/cloneDeep';
 import pick from 'lodash/pick';
 import { resolveEnvironmentInheritance } from '@usebruno/common/utils';
 import { uuid } from 'utils/common';
+import { MCP_MAX_ENTRIES } from 'utils/common/constants';
 import {
   findCollectionByUid,
   findEnvironmentInCollection,
   getGlobalEnvironmentVariables,
   getGlobalEnvironmentName
 } from 'utils/collections/index';
-import { connectMcpServer, closeMcpConnection } from 'utils/network/mcp';
+import { getMcpTarget } from 'utils/mcp/calls';
+import {
+  connectMcpServer,
+  closeMcpConnection,
+  refreshMcpServer,
+  callMcpServer,
+  cancelMcpServerCall
+} from 'utils/network/mcp';
 
-const MAX_ENTRIES = 500;
 const CONNECTION_SETTINGS = ['transport', 'url', 'headers', 'auth', 'command', 'args', 'cwd', 'env'];
 
 /** What a connection is made from, to tell whether it has been edited since. */
@@ -40,7 +47,7 @@ const entryFor = (state, itemUid) => {
 
 const append = (list, value) => {
   list.push(value);
-  if (list.length > MAX_ENTRIES) list.splice(0, list.length - MAX_ENTRIES);
+  if (list.length > MCP_MAX_ENTRIES) list.splice(0, list.length - MCP_MAX_ENTRIES);
 };
 
 const markListsStale = (entry) => {
@@ -77,6 +84,30 @@ const slice = createSlice({
     },
     mcpListChanged: (state, { payload }) => {
       markListsStale(entryFor(state, payload.itemUid));
+    },
+    mcpListsReceived: (state, { payload: { itemUid, lists } }) => {
+      entryFor(state, itemUid).lists = lists;
+    },
+    mcpTargetSelected: (state, { payload: { itemUid, target } }) => {
+      entryFor(state, itemUid).target = target;
+    },
+    mcpDraftChanged: (state, { payload: { itemUid, key, text } }) => {
+      entryFor(state, itemUid).drafts[key] = text;
+    },
+    mcpCallStarted: (state, { payload: { itemUid, key, callId } }) => {
+      entryFor(state, itemUid).responses[key] = { callId, running: true };
+    },
+    mcpCallFinished: (state, { payload: { itemUid, callId, outcome } }) => {
+      // Looked up by call id: the response may have moved to a saved call while it ran.
+      const { responses } = entryFor(state, itemUid);
+      const key = Object.keys(responses).find((candidate) => responses[candidate].callId === callId);
+      if (key) responses[key] = { callId, running: false, ...outcome };
+    },
+    mcpResponseMoved: (state, { payload: { itemUid, from, to } }) => {
+      const { responses } = entryFor(state, itemUid);
+      if (!responses[from]) return;
+      responses[to] = responses[from];
+      delete responses[from];
     }
   }
 });
@@ -88,7 +119,13 @@ export const {
   mcpStatusChanged,
   mcpMessageReceived,
   mcpLogReceived,
-  mcpListChanged
+  mcpListChanged,
+  mcpListsReceived,
+  mcpTargetSelected,
+  mcpDraftChanged,
+  mcpCallStarted,
+  mcpCallFinished,
+  mcpResponseMoved
 } = slice.actions;
 
 // The collection as the main process needs it, with the selected environments resolved.
@@ -134,6 +171,44 @@ export const connectMcp = (item, collectionUid) => async (dispatch, getState) =>
 export const disconnectMcp = (itemUid) => async (dispatch) => {
   dispatch(mcpDisconnectRequested({ itemUid }));
   await closeMcpConnection(itemUid);
+};
+
+export const refreshMcpLists = (itemUid) => async (dispatch, getState) => {
+  const result = await refreshMcpServer(itemUid)
+    .catch((error) => ({ success: false, error: { message: error.message } }));
+  const lists = result.success
+    ? result.lists
+    : { ...getState().mcp[itemUid].lists, errors: [{ kind: 'lists', ...result.error }] };
+
+  dispatch(mcpListsReceived({ itemUid, lists }));
+};
+
+/** Sends what the call editor shows. Does nothing unless the server is connected. */
+export const sendMcpCall = (item, collectionUid) => async (dispatch, getState) => {
+  const itemUid = item.uid;
+  const connection = getState().mcp[itemUid];
+  if (connection?.status !== 'connected') return;
+
+  const target = getMcpTarget(item, connection);
+  if (!target || connection.responses[target.key]?.running) return;
+
+  const callId = uuid();
+  const context = getRequestContext(getState(), collectionUid);
+  dispatch(mcpCallStarted({ itemUid, key: target.key, callId }));
+
+  const { success, result, durationMs, error } = await callMcpServer({
+    item: cloneDeep(item),
+    ...context,
+    call: target.call,
+    callId
+  }).catch((failure) => ({ success: false, error: { message: failure.message } }));
+
+  dispatch(mcpCallFinished({ itemUid, callId, outcome: success ? { result, durationMs } : { error } }));
+};
+
+export const cancelMcpCall = (itemUid, key) => async (dispatch, getState) => {
+  const { callId } = getState().mcp[itemUid].responses[key];
+  await cancelMcpServerCall(itemUid, callId);
 };
 
 export default slice.reducer;

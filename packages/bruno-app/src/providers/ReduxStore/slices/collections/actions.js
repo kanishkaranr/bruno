@@ -126,7 +126,7 @@ import { selectActiveWorkspace, selectCollectionsWithOpenTabs } from 'src/select
 import { getNeighbourCollectionUid, getWorkspaceTab } from 'utils/tabs';
 import { updateSettingsSelectedTab } from './index';
 import { migrationStarted, migrationCancelRequested, migrationEnded } from 'providers/ReduxStore/slices/collection-migration';
-import { connectMcp, disconnectMcp } from 'providers/ReduxStore/slices/mcp';
+import { disconnectMcp, sendMcpCall } from 'providers/ReduxStore/slices/mcp';
 import { flushSnapshotNow } from 'providers/ReduxStore/middlewares/snapshot/middleware';
 import { saveGlobalEnvironment, clearGlobalEnvironmentDraft, _clearScriptGlobalEnvBaseline } from 'providers/ReduxStore/slices/global-environments';
 import { getTabToFocusForCurrentWorkspace } from 'providers/ReduxStore/slices/workspaces/getTabToFocusForCurrentWorkspace';
@@ -686,11 +686,9 @@ const extractPromptVariablesForRequest = async (item, collection) => {
 export const sendRequest = (item, collectionUid) => (dispatch, getState) => {
   const state = getState();
 
-  // An MCP server is not an HTTP request: running it connects.
+  // An MCP server is not an HTTP request: running it sends the call being edited, once connected.
   if (item?.type === 'mcp-request') {
-    const status = state.mcp[item.uid]?.status;
-    if (status === 'connected' || status === 'connecting') return Promise.resolve();
-    return dispatch(connectMcp(item, collectionUid));
+    return dispatch(sendMcpCall(item, collectionUid));
   }
 
   const { globalEnvironments, activeGlobalEnvironmentUid } = state.globalEnvironments;

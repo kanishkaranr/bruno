@@ -177,7 +177,8 @@ const REQUEST_UID_PATHS = [
   'body.formUrlEncoded',
   'body.multipartForm',
   'body.file',
-  'body.ws'
+  'body.ws',
+  'body.mcp'
 ];
 
 const ROOT_UID_PATHS = ['request.headers', 'request.vars.req', 'request.vars.res'];
@@ -3377,7 +3378,10 @@ export const collectionsSlice = createSlice({
               item.type = file.data.type;
               item.seq = file.data.seq;
               item.tags = file.data.tags;
-              item.request = mergeRequestWithPreservedUids(item.request, file.data.request);
+              // An MCP call added since the last save exists only in the draft, which holds the
+              // uid its selection and response are filed under.
+              const uidSource = item.draft?.type === 'mcp-request' ? item.draft.request : item.request;
+              item.request = mergeRequestWithPreservedUids(uidSource, file.data.request);
               item.settings = file.data.settings;
               item.examples = file.data.examples;
               item.app = file.data.app ? { ...file.data.app } : null;

@@ -4,6 +4,9 @@ export const DEFAULT_COLLECTION_FORMAT = 'yml';
 
 export const REQUEST_BODY_EDITOR_CLASS = 'request-body-editor';
 
+// How many protocol messages and log chunks are kept per MCP request.
+export const MCP_MAX_ENTRIES = 500;
+
 export const DEFAULT_SIDEBAR_WIDTH = 250;
 export const DEFAULT_SIDEBAR_COLLAPSED = false;
 

@@ -34,6 +34,7 @@ import WsQueryUrl from 'components/RequestPane/WsQueryUrl';
 import WSRequestPane from 'components/RequestPane/WSRequestPane';
 import WSResponsePane from 'components/ResponsePane/WsResponsePane';
 import McpQueryUrl from 'components/RequestPane/McpQueryUrl';
+import McpRequestPane from 'components/RequestPane/McpRequestPane';
 import McpResponsePane from 'components/ResponsePane/McpResponsePane';
 import { useTabPaneBoundaries } from 'hooks/useTabPaneBoundaries/index';
 import useKeybinding from 'hooks/useKeybinding';
@@ -668,6 +669,8 @@ const RequestTabPanel = () => {
         return <GrpcRequestPane item={item} collection={collection} handleRun={handleRun} />;
       case 'ws-request':
         return <WSRequestPane item={item} collection={collection} handleRun={handleRun} />;
+      case 'mcp-request':
+        return <McpRequestPane item={item} collection={collection} />;
       default:
         return null;
     }

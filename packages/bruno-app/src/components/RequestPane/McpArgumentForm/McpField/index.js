@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 import get from 'lodash/get';
 import { useSelector } from 'react-redux';
 import { IconPlus, IconTrash } from '@tabler/icons';
@@ -7,13 +7,19 @@ import { useTheme } from 'providers/Theme';
 import { Placeholder, parseArguments, serializeArguments } from 'utils/mcp/arguments-text';
 import { coerceInput } from 'utils/mcp/schema-form';
 
+/** The `{ collection, item }` whose variables the JSON editors highlight. */
+export const McpVariables = createContext({});
+
 export const McpJsonEditor = ({ value, onEdit }) => {
+  const { collection, item } = useContext(McpVariables);
   const { displayedTheme } = useTheme();
   const preferences = useSelector((state) => state.app.preferences);
 
   return (
     <div className="mcp-code">
       <CodeEditor
+        collection={collection}
+        item={item}
         value={value}
         onEdit={onEdit}
         mode="application/json"

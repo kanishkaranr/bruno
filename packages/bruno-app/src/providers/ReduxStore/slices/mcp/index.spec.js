@@ -6,7 +6,13 @@ import mcpReducer, {
   mcpListChanged,
   connectMcp,
   disconnectMcp,
-  getConnectionSettings
+  getConnectionSettings,
+  mcpTargetSelected,
+  mcpDraftChanged,
+  mcpResponseMoved,
+  sendMcpCall,
+  cancelMcpCall,
+  refreshMcpLists
 } from './index';
 
 // The nanoid stub used by Jest has no `customAlphabet`.
@@ -143,5 +149,102 @@ describe('mcp thunks', () => {
 
     expect(getConnectionSettings(edited).url).toBe('https://other.test');
     expect(getConnectionSettings(item)).not.toEqual(getConnectionSettings(edited));
+  });
+});
+
+describe('mcp calls', () => {
+  const item = { uid: itemUid, type: 'mcp-request', request: { transport: 'http', body: { mode: 'mcp', mcp: [] } } };
+  const collection = { uid: 'col1', environments: [], items: [item], runtimeVariables: {} };
+  let invoke;
+  let answers;
+
+  const makeStore = () => configureStore({
+    reducer: {
+      mcp: mcpReducer,
+      collections: () => ({ collections: [collection] }),
+      globalEnvironments: () => ({ globalEnvironments: [], activeGlobalEnvironmentUid: null })
+    }
+  });
+
+  const connectedStore = async () => {
+    const store = makeStore();
+    await store.dispatch(connectMcp(item, 'col1'));
+    store.dispatch(mcpTargetSelected({ itemUid, target: { toolName: 'echo' } }));
+    store.dispatch(mcpDraftChanged({ itemUid, key: 'tool:echo', text: '{"text":"hi"}' }));
+    return store;
+  };
+
+  const calls = (channel) => invoke.mock.calls.filter(([name]) => name === channel).map(([, payload]) => payload);
+  const responses = (store) => entry(store.getState().mcp).responses;
+
+  beforeEach(() => {
+    answers = {
+      'renderer:mcp:connect': { success: true, session: {}, lists: { tools: [{ name: 'echo' }] } },
+      'renderer:mcp:call': { success: true, result: { content: [] }, durationMs: 12 }
+    };
+    invoke = jest.fn(async (channel) => answers[channel] ?? { success: true });
+    window.ipcRenderer = { invoke };
+  });
+
+  it('sends the picked call and keeps its response', async () => {
+    const store = await connectedStore();
+
+    await store.dispatch(sendMcpCall(item, 'col1'));
+
+    expect(calls('renderer:mcp:call')[0]).toMatchObject({
+      item,
+      call: { type: 'tool', name: 'echo', arguments: '{"text":"hi"}' }
+    });
+    expect(responses(store)['tool:echo']).toMatchObject({ running: false, result: { content: [] }, durationMs: 12 });
+  });
+
+  it('keeps why a call failed', async () => {
+    answers['renderer:mcp:call'] = { success: false, error: { message: 'Method not found', code: -32601 } };
+    const store = await connectedStore();
+
+    await store.dispatch(sendMcpCall(item, 'col1'));
+
+    expect(responses(store)['tool:echo']).toMatchObject({ running: false, error: { code: -32601 } });
+  });
+
+  it('sends nothing while disconnected or while the same call runs', async () => {
+    const store = makeStore();
+    store.dispatch(mcpTargetSelected({ itemUid, target: { toolName: 'echo' } }));
+    await store.dispatch(sendMcpCall(item, 'col1'));
+    expect(calls('renderer:mcp:call')).toHaveLength(0);
+
+    const connected = await connectedStore();
+    answers['renderer:mcp:call'] = new Promise(() => {});
+    connected.dispatch(sendMcpCall(item, 'col1'));
+    connected.dispatch(sendMcpCall(item, 'col1'));
+
+    expect(calls('renderer:mcp:call')).toHaveLength(1);
+    expect(responses(connected)['tool:echo'].running).toBe(true);
+
+    await connected.dispatch(cancelMcpCall(itemUid, 'tool:echo'));
+
+    expect(calls('renderer:mcp:cancel')).toEqual([{ itemUid, callId: calls('renderer:mcp:call')[0].callId }]);
+  });
+
+  it('moves a response to the call it was saved as', async () => {
+    const store = await connectedStore();
+    await store.dispatch(sendMcpCall(item, 'col1'));
+
+    store.dispatch(mcpResponseMoved({ itemUid, from: 'tool:echo', to: 'call:c1' }));
+
+    expect(Object.keys(responses(store))).toEqual(['call:c1']);
+  });
+
+  it('replaces the lists on refresh, and says when that fails', async () => {
+    const store = await connectedStore();
+    answers['renderer:mcp:refresh'] = { success: true, lists: { tools: [] } };
+
+    await store.dispatch(refreshMcpLists(itemUid));
+    expect(entry(store.getState().mcp).lists).toEqual({ tools: [] });
+
+    answers['renderer:mcp:refresh'] = { success: false, error: { message: 'timed out' } };
+    await store.dispatch(refreshMcpLists(itemUid));
+
+    expect(entry(store.getState().mcp).lists).toEqual({ tools: [], errors: [{ kind: 'lists', message: 'timed out' }] });
   });
 });

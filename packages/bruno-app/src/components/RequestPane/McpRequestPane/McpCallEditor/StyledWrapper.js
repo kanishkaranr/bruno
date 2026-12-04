@@ -1,0 +1,40 @@
+import styled from 'styled-components';
+
+const StyledWrapper = styled.div`
+  height: 100%;
+  overflow-y: auto;
+  font-size: ${(props) => props.theme.font.size.base};
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .heading {
+    display: flex;
+    flex: 1;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  h3 {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .muted {
+    color: ${(props) => props.theme.colors.text.muted};
+  }
+
+  .description {
+    margin-bottom: 0.75rem;
+    white-space: pre-wrap;
+  }
+`;
+
+export default StyledWrapper;
