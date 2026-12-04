@@ -1,5 +1,6 @@
+import { execFile } from 'node:child_process';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { DEFAULT_INHERITED_ENV_VARS, StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { tapTransport } from './message-tap';
 import { toMcpError } from './mcp-error';
 
@@ -10,12 +11,42 @@ const MAX_STDERR_CHARS = 100000;
 const SESSION_END_TIMEOUT = 2000;
 const METHOD_NOT_FOUND = -32601;
 
-const createHttpTransport = ({ url, headers, fetch }) =>
-  new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers }, fetch });
+// The error fetch raises for a bad header repeats its value, which is often a token.
+const assertSendable = (headers = {}) => {
+  Object.entries(headers).forEach(([name, value]) => {
+    try {
+      new Headers([[name, value]]);
+    } catch {
+      throw new Error(`The value of the header "${name}" cannot be sent. Check it for line breaks and unusual characters.`);
+    }
+  });
+};
+
+const createHttpTransport = ({ url, headers, fetch }) => {
+  assertSendable(headers);
+  return new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers }, fetch });
+};
+
+// Windows ignores the case of variable names. The SDK adds inherited ones in upper case, which would
+// otherwise win over a configured `Path`.
+const withInheritedSpelling = (env = {}) => {
+  if (process.platform !== 'win32') return env;
+  return Object.fromEntries(Object.entries(env).map(([name, value]) => [
+    DEFAULT_INHERITED_ENV_VARS.find((inherited) => inherited === name.toUpperCase()) || name,
+    value
+  ]));
+};
+
+// On Windows a server started through npx and the like is a child of cmd.exe, and ending only cmd.exe
+// would leave it running.
+const killProcessTree = ({ pid } = {}) => {
+  if (process.platform !== 'win32' || !pid) return Promise.resolve();
+  return new Promise((resolve) => execFile('taskkill', ['/pid', String(pid), '/T', '/F'], () => resolve()));
+};
 
 // Keeps the tail of stderr and the exit code, so a crashed server can be explained.
 const createStdioTransport = ({ command, args, cwd, env }, connection, onStderr) => {
-  const transport = new StdioClientTransport({ command, args, cwd, env, stderr: 'pipe' });
+  const transport = new StdioClientTransport({ command, args, cwd, env: withInheritedSpelling(env), stderr: 'pipe' });
 
   transport.stderr.on('data', (chunk) => {
     const text = chunk.toString();
@@ -31,13 +62,18 @@ const createStdioTransport = ({ command, args, cwd, env }, connection, onStderr)
     transport._process?.once('exit', (code) => {
       connection.exitCode = code ?? undefined;
     });
+    // On Windows a command that does not exist is reported here, after cmd.exe has started.
+    transport._process?.once('error', (error) => {
+      connection.spawnError = error;
+    });
   };
 
   return transport;
 };
 
-const toConnectionError = (error, { exitCode, stderr }) => ({
+const toConnectionError = (error, { exitCode, stderr, spawnError }) => ({
   ...toMcpError(error),
+  ...(spawnError && { message: spawnError.message }),
   ...(exitCode !== undefined && { exitCode }),
   ...(stderr && { stderr })
 });
@@ -48,13 +84,16 @@ const toConnectionError = (error, { exitCode, stderr }) => ({
  */
 class McpClient {
   #connections = new Map();
+  // Connections being ended, so that a later close waits for them too.
+  #closing = new Map();
 
   constructor(emit) {
     this.emit = emit;
   }
 
   async connect({ itemUid, collectionUid, config, timeout = DEFAULT_TIMEOUT }) {
-    await this.close(itemUid);
+    // Closing forgets the previous connection at once, so the new one owns the item before anything is awaited.
+    const previousClosed = this.close(itemUid);
     this.#status(itemUid, collectionUid, 'connecting');
 
     const client = new Client(CLIENT_INFO, {
@@ -66,30 +105,36 @@ class McpClient {
     const connection = { client, collectionUid, timeout, pending: new Map(), ready: false, stderr: '' };
     this.#connections.set(itemUid, connection);
 
+    const isSuperseded = () => this.#connections.get(itemUid) !== connection;
+    const abandon = async () => {
+      await client.close().catch(() => {});
+      throw { message: 'Connection closed' };
+    };
+
     try {
+      await previousClosed;
+      if (isSuperseded()) await abandon();
       connection.transport = config.transport === 'stdio'
         ? createStdioTransport(config, connection, (text) => this.emit('main:mcp:log', itemUid, collectionUid, { text }))
         : createHttpTransport(config);
       tapTransport(connection.transport, (entry) => this.emit('main:mcp:message', itemUid, collectionUid, entry));
       await client.connect(connection.transport, { timeout });
     } catch (error) {
+      // A newer connect or a close owns this item now, and caused or outlived the failure.
+      if (isSuperseded()) await abandon();
       const details = toConnectionError(error, connection);
-      // A newer connect or a close may already own this item.
-      if (this.#connections.get(itemUid) === connection) {
-        this.#connections.delete(itemUid);
-        this.#status(itemUid, collectionUid, 'error', details);
-      }
+      this.#connections.delete(itemUid);
+      this.#status(itemUid, collectionUid, 'error', details);
       await client.close().catch(() => {});
       throw details;
     }
 
-    if (this.#connections.get(itemUid) !== connection) {
-      await client.close().catch(() => {});
-      throw { message: 'Connection closed' };
-    }
+    if (isSuperseded()) await abandon();
 
     connection.ready = true;
-    client.onclose = () => this.#drop(itemUid, connection);
+    client.onclose = () => {
+      if (!isSuperseded()) this.#forget(itemUid, connection);
+    };
     this.#status(itemUid, collectionUid, 'connected');
 
     return {
@@ -158,21 +203,19 @@ class McpClient {
     return [...this.#connections.keys()].filter((itemUid) => this.isConnected(itemUid));
   }
 
-  async close(itemUid) {
+  close(itemUid) {
     const connection = this.#connections.get(itemUid);
-    if (!connection) return;
+    const earlier = this.#closing.get(itemUid);
+    if (!connection) return earlier || Promise.resolve();
+
+    const isConnecting = !connection.ready;
     this.#forget(itemUid, connection);
 
-    // Servers may refuse or ignore session termination; closing must not depend on it.
-    let timer;
-    await Promise.race([
-      connection.transport?.terminateSession?.().catch(() => {}),
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, SESSION_END_TIMEOUT);
-      })
-    ]);
-    clearTimeout(timer);
-    await connection.client.close().catch(() => {});
+    const closing = Promise.all([earlier, this.#end(connection, isConnecting)]).then(() => {
+      if (this.#closing.get(itemUid) === closing) this.#closing.delete(itemUid);
+    });
+    this.#closing.set(itemUid, closing);
+    return closing;
   }
 
   async closeForCollection(collectionUid) {
@@ -183,7 +226,29 @@ class McpClient {
   }
 
   async closeAll() {
-    await Promise.all([...this.#connections.keys()].map((itemUid) => this.close(itemUid)));
+    const itemUids = new Set([...this.#connections.keys(), ...this.#closing.keys()]);
+    await Promise.all([...itemUids].map((itemUid) => this.close(itemUid)));
+  }
+
+  async #end({ client, transport }, isConnecting) {
+    await killProcessTree(transport);
+
+    if (isConnecting) {
+      // Closing the transport is what stops a connect under way, the SDK's version probe included.
+      await transport?.close().catch(() => {});
+    } else {
+      // Servers may refuse or ignore session termination; closing must not depend on it.
+      let timer;
+      await Promise.race([
+        transport?.terminateSession?.().catch(() => {}),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, SESSION_END_TIMEOUT);
+        })
+      ]);
+      clearTimeout(timer);
+    }
+
+    await client.close().catch(() => {});
   }
 
   async #call(itemUid, { callId, timeout } = {}, run) {
@@ -225,12 +290,6 @@ class McpClient {
     connection.pending.forEach((controller) => controller.abort(new Error('Connection closed')));
     connection.ready = false;
     this.#status(itemUid, connection.collectionUid, 'disconnected');
-  }
-
-  #drop(itemUid, connection) {
-    if (this.#connections.get(itemUid) === connection) {
-      this.#forget(itemUid, connection);
-    }
   }
 
   #status(itemUid, collectionUid, status, error) {

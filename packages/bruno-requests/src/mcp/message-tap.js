@@ -1,6 +1,6 @@
 export const MAX_MESSAGE_BYTES = 1048576;
 
-export const toLogEntry = (direction, message) => {
+const toLogEntry = (direction, message) => {
   const serialized = Buffer.from(JSON.stringify(message) ?? '');
   const truncated = serialized.length > MAX_MESSAGE_BYTES;
 
