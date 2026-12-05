@@ -233,14 +233,15 @@ export const sendMcpCall = (item, collectionUid) => async (dispatch, getState) =
   const context = getRequestContext(getState(), collectionUid);
   dispatch(mcpCallStarted({ itemUid, key: target.key, callId }));
 
-  const { success, result, durationMs, error } = await callMcpServer({
+  const { success, result, durationMs, schemaError, error } = await callMcpServer({
     item: cloneDeep(item),
     ...context,
     call: target.call,
     callId
   }).catch((failure) => ({ success: false, error: { message: failure.message } }));
 
-  dispatch(mcpCallFinished({ itemUid, callId, outcome: success ? { result, durationMs } : { error } }));
+  const outcome = success ? { result, durationMs, schemaError } : { error };
+  dispatch(mcpCallFinished({ itemUid, callId, outcome }));
 };
 
 export const cancelMcpCall = (itemUid, key) => async (dispatch, getState) => {

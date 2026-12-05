@@ -268,6 +268,15 @@ describe('mcp calls', () => {
     expect(responses(store)['tool:echo']).toMatchObject({ running: false, result: { content: [] }, durationMs: 12 });
   });
 
+  it('keeps what is wrong with a reply that does not match the output schema', async () => {
+    answers['renderer:mcp:call'] = { success: true, result: { content: [] }, durationMs: 12, schemaError: 'data/total must be number' };
+    const store = await connectedStore();
+
+    await store.dispatch(sendMcpCall(item, 'col1'));
+
+    expect(responses(store)['tool:echo']).toMatchObject({ result: { content: [] }, schemaError: 'data/total must be number' });
+  });
+
   it('keeps why a call failed', async () => {
     answers['renderer:mcp:call'] = { success: false, error: { message: 'Method not found', code: -32601 } };
     const store = await connectedStore();

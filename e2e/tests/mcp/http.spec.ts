@@ -160,6 +160,17 @@ test.describe('MCP requests over HTTP', () => {
         await expect(mcp.result()).toContainText('hello from bruno');
       });
 
+      await test.step('Be warned about a reply that does not match the output schema', async () => {
+        await mcp.tool('count').click();
+        await mcp.sendButton().click();
+
+        await expect(mcp.schemaWarning()).toContainText('total must be number');
+        await expect(mcp.result()).toContainText('"total": "three"');
+
+        await mcp.tool('echo').click();
+        await expect(mcp.schemaWarning()).toBeHidden();
+      });
+
       await test.step('See the protocol messages', async () => {
         await mcp.tab('messages').click();
         await expect(mcp.messages().filter({ hasText: 'tools/call' }).first()).toBeVisible();
@@ -305,8 +316,8 @@ test.describe('MCP requests over HTTP', () => {
     const { mcp } = buildCommonLocators(page);
 
     await createCollection(page, 'mcp-form', await createTmpDir('mcp-form'));
-    await createRequest(page, 'Notes server', 'mcp-form', { requestType: 'mcp' });
-    await openRequest(page, 'mcp-form', 'Notes server', { persist: true });
+    await createRequest(page, 'Form server', 'mcp-form', { requestType: 'mcp' });
+    await openRequest(page, 'mcp-form', 'Form server', { persist: true });
     await connectMcpServerAt(page, server.url);
 
     await mcp.tool('survey').click();

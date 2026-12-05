@@ -25,6 +25,7 @@ export const buildMcpLocators = (page: Page) => ({
   result: () => page.getByTestId('mcp-result'),
   duration: () => page.getByTestId('mcp-duration'),
   failedBadge: () => page.getByTestId('mcp-failed'),
+  schemaWarning: () => page.getByTestId('mcp-schema-error'),
   tab: (name: 'response' | 'messages' | 'logs') => page.getByTestId(`mcp-tab-${name}`),
   messages: () => page.getByTestId('mcp-message'),
   logEntries: () => page.getByTestId('mcp-response-pane'),

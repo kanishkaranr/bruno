@@ -11,6 +11,12 @@ const tools = [
   },
   { name: 'fail', description: 'Always fails', inputSchema: { type: 'object', properties: {} } },
   {
+    name: 'count',
+    description: 'Replies with a total that breaks its own output schema',
+    inputSchema: { type: 'object', properties: {} },
+    outputSchema: { type: 'object', properties: { total: { type: 'number' } }, required: ['total'] }
+  },
+  {
     name: 'survey',
     description: 'A form longer than the window',
     inputSchema: {
@@ -46,6 +52,9 @@ const reply = (message: any) => {
   }
   if (message.method === 'tools/call' && message.params.name === 'fail') {
     return { jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'nope' }], isError: true } };
+  }
+  if (message.method === 'tools/call' && message.params.name === 'count') {
+    return { jsonrpc: '2.0', id: message.id, result: { content: [], structuredContent: { total: 'three' } } };
   }
   return handleMessage(message);
 };

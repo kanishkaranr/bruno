@@ -34,7 +34,7 @@ const renderBlock = (block, index) => {
 
 const McpResult = ({ response }) => {
   const [isRaw, setIsRaw] = useState(false);
-  const { running, error, result, durationMs } = response;
+  const { running, error, result, durationMs, schemaError } = response;
 
   const { raw, bytes } = useMemo(() => {
     const compact = JSON.stringify(result) ?? '';
@@ -70,6 +70,11 @@ const McpResult = ({ response }) => {
         )}
       </div>
 
+      {schemaError && (
+        <p className="notice" data-testid="mcp-schema-error">
+          Output schema warning: {schemaError}
+        </p>
+      )}
       {isInputRequired && (
         <p className="notice" data-testid="mcp-input-required">
           The server asked for more input, which Bruno cannot give yet.

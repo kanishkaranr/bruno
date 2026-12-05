@@ -73,6 +73,19 @@ describe('McpResponsePane', () => {
     expect(screen.queryByTestId('mcp-failed')).toBeNull();
   });
 
+  it('warns about a reply that does not match the output schema, and still shows it', () => {
+    mockConnection = connection({
+      running: false,
+      result: { content: [{ type: 'text', text: 'three' }] },
+      durationMs: 12,
+      schemaError: 'data/total must be number'
+    });
+    renderPane();
+
+    expect(screen.getByTestId('mcp-schema-error')).toHaveTextContent('Output schema warning: data/total must be number');
+    expect(result()).toHaveTextContent('three');
+  });
+
   it('marks a tool result with isError as failed', () => {
     mockConnection = answered({ content: [{ type: 'text', text: 'nope' }], isError: true });
     renderPane();
